@@ -29,13 +29,75 @@ This document defines the actual request and response structures, status codes, 
   - `200 OK`: Request succeeded.
   - `201 Created`: Resource successfully created.
   - `400 Bad Request`: Validation failure or invalid lifecycle transition.
+  - `401 Unauthorized`: Missing or invalid authentication token.
+  - `403 Forbidden`: Insufficient role permissions.
   - `404 Not Found`: Target resource was not found.
   - `409 Conflict`: Insufficient stock or conflict.
   - `500 Internal Server Error`: Unhandled server exception.
 
+### 1.1 Authentication & Security Conventions
+- **Browser Sessions (Recommended):** Browser applications authenticate via secure, `HttpOnly`, `SameSite=Lax` cookies (`kova-demo-token`) issued automatically by `POST /api/auth/demo-login`. **Do not store tokens in `localStorage` or `sessionStorage`.**
+- **Direct API Clients:** Direct HTTP clients (cURL, mobile apps, or backend scripts) can supply standard `Authorization: Bearer <signed_session_token>`.
+- **CSRF Protection:** State-changing requests (`POST`, `PATCH`, `PUT`, `DELETE`) authenticated via browser cookies enforce server-side Origin verification.
+- **Brute-Force Throttling:** The demo login endpoint implements IP-based rate limiting (max 5 failed attempts per 15-minute window; returns `429 Too Many Requests`).
+- **Zero Server-Secret Exposure:** Session tokens returned to clients are time-limited cryptographically signed payloads. Server secrets (`DEMO_ACCESS_CODE`, `DEMO_SESSION_SECRET`) are never sent to the browser.
+- **Public Endpoints:** `GET /api/products` (accessible anonymously for menu browsing).
+- **Protected Endpoints:** All `/api/orders/*`, `/api/payments/*`, `/api/inventory/*`, and `/api/analytics/*` require valid authentication.
+- **Demo Access for Evaluators / Professors:**
+  Use the preconfigured demo login endpoint `POST /api/auth/demo-login` with `{ "accessCode": "<CONFIGURED_DEMO_ACCESS_CODE>" }`.
+
 ---
 
-## 2. Menu & Products API
+## 2. Authentication APIs
+
+### `POST /api/auth/demo-login`
+Authenticates an evaluator or staff member using a configured demo access code without requiring individual registration. Sets a secure `HttpOnly` cookie and returns signed session metadata.
+
+**Request Body:**
+```json
+{
+  "accessCode": "<CONFIGURED_DEMO_ACCESS_CODE>"
+}
+```
+
+**Response `200 OK`:**
+```json
+{
+  "success": true,
+  "data": {
+    "message": "Demo session established successfully",
+    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...signed_session_token",
+    "user": {
+      "id": "demo-user-session",
+      "email": "demo@kova.cafe",
+      "role": "manager"
+    }
+  }
+}
+```
+
+---
+
+### `GET /api/auth/me`
+Retrieves the profile and role of the currently authenticated user.
+
+**Response `200 OK`:**
+```json
+{
+  "success": true,
+  "data": {
+    "user": {
+      "id": "demo-manager-id",
+      "email": "demo@kova.cafe",
+      "role": "manager"
+    }
+  }
+}
+```
+
+---
+
+## 3. Menu & Products API
 
 ### `GET /api/products`
 Returns all active menu categories and available products, grouped for frontend navigation.
