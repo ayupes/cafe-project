@@ -3,6 +3,7 @@ import { updateOrderStatus, OrderTransitionError } from "@/features/pos/services
 import { updateOrderStatusSchema } from "@/features/pos/types";
 import { InsufficientStockError } from "@/features/inventory/services/inventory.service";
 import { apiSuccess, apiError } from "@/lib/api-response";
+import { requireAuth, AuthError } from "@/server/auth";
 import { ZodError } from "zod";
 
 export async function PATCH(
@@ -10,6 +11,7 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    await requireAuth(request);
     const { id } = await params;
     const body = await request.json();
     const validatedInput = updateOrderStatusSchema.parse(body);
@@ -22,6 +24,9 @@ export async function PATCH(
 
     return apiSuccess(updatedOrder);
   } catch (err: unknown) {
+    if (err instanceof AuthError) {
+      return apiError(err.message, err.statusCode, err.code);
+    }
     if (err instanceof ZodError) {
       return apiError(err.issues.map((i) => i.message).join(", "), 400, "VALIDATION_ERROR");
     }
