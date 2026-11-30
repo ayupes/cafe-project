@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
-import { KeyRound, CheckCircle2, AlertCircle, LogOut, Loader2, ShieldCheck } from "lucide-react";
+import { KeyRound, CheckCircle2, AlertCircle, Loader2 } from "lucide-react";
+import { useKovaStore } from "@/features/pos/hooks/use-kova-store";
 
 interface UserProfile {
   id: string;
@@ -10,6 +11,7 @@ interface UserProfile {
 }
 
 export function AuthBanner({ onAuthChange }: { onAuthChange?: () => void }) {
+  const { setCurrentUser } = useKovaStore();
   const [user, setUser] = useState<UserProfile | null>(null);
   const [accessCode, setAccessCode] = useState("");
   const [isLoading, setIsLoading] = useState(false);
@@ -25,15 +27,16 @@ export function AuthBanner({ onAuthChange }: { onAuthChange?: () => void }) {
         const json = await res.json();
         if (json.success && json.data?.user) {
           setUser(json.data.user);
-          onAuthChange?.();
+          setCurrentUser(json.data.user);
           setIsChecking(false);
           return;
         }
       }
     } catch {}
     setUser(null);
+    setCurrentUser(null);
     setIsChecking(false);
-  }, [onAuthChange]);
+  }, [setCurrentUser]);
 
   useEffect(() => {
     if (!isCheckedRef.current) {
@@ -63,6 +66,7 @@ export function AuthBanner({ onAuthChange }: { onAuthChange?: () => void }) {
       const json = await res.json();
       if (res.ok && json.success) {
         setUser(json.data.user);
+        setCurrentUser(json.data.user);
         setAccessCode("");
         onAuthChange?.();
       } else {
@@ -75,43 +79,8 @@ export function AuthBanner({ onAuthChange }: { onAuthChange?: () => void }) {
     }
   };
 
-  const handleLogout = async () => {
-    try {
-      await fetch("/api/auth/logout", {
-        method: "POST",
-        credentials: "include",
-      });
-    } catch {}
-    setUser(null);
-    onAuthChange?.();
-  };
-
-  if (isChecking) {
+  if (isChecking || user) {
     return null;
-  }
-
-  if (user) {
-    return (
-      <div className="bg-[#326B53]/10 border-b border-[#326B53]/20 px-4 py-2 flex items-center justify-between text-xs text-[#29241F]">
-        <div className="flex items-center gap-2">
-          <ShieldCheck className="w-4 h-4 text-[#326B53]" />
-          <span className="font-semibold text-[#326B53]">Authenticated:</span>
-          <span>
-            {user.email} (<strong className="capitalize">{user.role}</strong>)
-          </span>
-          <span className="text-[10px] bg-white px-2 py-0.5 rounded border border-[#326B53]/30 text-[#326B53] font-mono font-medium">
-            Protected APIs Active
-          </span>
-        </div>
-        <button
-          onClick={handleLogout}
-          className="text-[11px] font-semibold text-[#716B63] hover:text-[#B3423E] flex items-center gap-1 transition-colors"
-        >
-          <LogOut className="w-3.5 h-3.5" />
-          <span>Exit Session</span>
-        </button>
-      </div>
-    );
   }
 
   return (

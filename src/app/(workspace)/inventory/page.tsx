@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import {
   Plus,
   AlertTriangle,
@@ -10,10 +10,14 @@ import { useKovaStore } from "@/features/pos/hooks/use-kova-store";
 import { formatPaise } from "@/lib/currency";
 
 export default function InventoryPage() {
-  const { ingredients, restockItem, notification } = useKovaStore();
+  const { ingredients, restockItem, notification, fetchInventory } = useKovaStore();
   const [selectedIngredient, setSelectedIngredient] = useState<string | null>(null);
   const [restockAmount, setRestockAmount] = useState<number>(5000);
   const [restockReason, setRestockReason] = useState<string>("Shipment arrival");
+
+  useEffect(() => {
+    void fetchInventory();
+  }, [fetchInventory]);
 
   const handleRestock = async () => {
     if (!selectedIngredient || restockAmount <= 0) return;

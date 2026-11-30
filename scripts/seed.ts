@@ -307,6 +307,239 @@ async function runSeed() {
     }
     console.log(`✓ Seeded ${recipeCount} recipe-ingredient proportions.`);
 
+    console.log("Seeding product customization options & recipes...");
+    const customizationData = [
+      {
+        slug: "size-regular",
+        name: "Regular · 240 ml",
+        type: "size",
+        priceAdjustmentPaise: 0,
+        displayOrder: 1,
+      },
+      {
+        slug: "size-large",
+        name: "Large · 350 ml",
+        type: "size",
+        priceAdjustmentPaise: 4000, // ₹40.00
+        displayOrder: 2,
+      },
+      {
+        slug: "addon-oat-milk",
+        name: "Barista Oat Milk",
+        type: "substitution",
+        priceAdjustmentPaise: 3000, // ₹30.00
+        displayOrder: 3,
+      },
+      {
+        slug: "addon-extra-shot",
+        name: "Extra Espresso Shot",
+        type: "addon",
+        priceAdjustmentPaise: 5000, // ₹50.00
+        displayOrder: 4,
+      },
+      {
+        slug: "addon-vanilla",
+        name: "Madagascar Vanilla",
+        type: "addon",
+        priceAdjustmentPaise: 3000, // ₹30.00
+        displayOrder: 5,
+      },
+    ];
+
+    const insertedOptions: Record<string, string> = {};
+    for (const opt of customizationData) {
+      const [record] = await db
+        .insert(schema.customizationOptions)
+        .values(opt)
+        .onConflictDoUpdate({
+          target: schema.customizationOptions.slug,
+          set: {
+            name: opt.name,
+            type: opt.type,
+            priceAdjustmentPaise: opt.priceAdjustmentPaise,
+            displayOrder: opt.displayOrder,
+            updatedAt: new Date(),
+          },
+        })
+        .returning();
+      insertedOptions[opt.slug] = record.id;
+    }
+    console.log(`✓ Seeded ${Object.keys(insertedOptions).length} customization options.`);
+
+    // Mapping applicable customizations to products
+    const productCustomizationLinks: Array<{
+      productSlug: string;
+      optionSlug: string;
+      isDefault?: boolean;
+      displayOrder?: number;
+    }> = [
+      // Double Espresso: No drink sizes (standard 60ml double shot), can add extra shot
+      { productSlug: "double-espresso", optionSlug: "addon-extra-shot", displayOrder: 1 },
+
+      // Cappuccino: Regular (default), Large (+₹40); Oat Milk (+₹30), Extra Shot (+₹50), Vanilla (+₹30)
+      { productSlug: "cappuccino", optionSlug: "size-regular", isDefault: true, displayOrder: 1 },
+      { productSlug: "cappuccino", optionSlug: "size-large", displayOrder: 2 },
+      { productSlug: "cappuccino", optionSlug: "addon-oat-milk", displayOrder: 3 },
+      { productSlug: "cappuccino", optionSlug: "addon-extra-shot", displayOrder: 4 },
+      { productSlug: "cappuccino", optionSlug: "addon-vanilla", displayOrder: 5 },
+
+      // Flat White: Regular (default), Large (+₹40); Oat Milk (+₹30), Extra Shot (+₹50), Vanilla (+₹30)
+      { productSlug: "flat-white", optionSlug: "size-regular", isDefault: true, displayOrder: 1 },
+      { productSlug: "flat-white", optionSlug: "size-large", displayOrder: 2 },
+      { productSlug: "flat-white", optionSlug: "addon-oat-milk", displayOrder: 3 },
+      { productSlug: "flat-white", optionSlug: "addon-extra-shot", displayOrder: 4 },
+      { productSlug: "flat-white", optionSlug: "addon-vanilla", displayOrder: 5 },
+
+      // Iced Vanilla Bean Latte: Regular (default), Large (+₹40); Oat Milk (+₹30), Extra Shot (+₹50) (already has vanilla)
+      { productSlug: "iced-vanilla-bean-latte", optionSlug: "size-regular", isDefault: true, displayOrder: 1 },
+      { productSlug: "iced-vanilla-bean-latte", optionSlug: "size-large", displayOrder: 2 },
+      { productSlug: "iced-vanilla-bean-latte", optionSlug: "addon-oat-milk", displayOrder: 3 },
+      { productSlug: "iced-vanilla-bean-latte", optionSlug: "addon-extra-shot", displayOrder: 4 },
+
+      // Single Origin Cold Brew: Regular (default), Large (+₹40); Vanilla (+₹30)
+      { productSlug: "single-origin-cold-brew", optionSlug: "size-regular", isDefault: true, displayOrder: 1 },
+      { productSlug: "single-origin-cold-brew", optionSlug: "size-large", displayOrder: 2 },
+      { productSlug: "single-origin-cold-brew", optionSlug: "addon-vanilla", displayOrder: 3 },
+
+      // Ceremonial Matcha Latte: Regular (default), Large (+₹40); Vanilla (+₹30) (already uses oat milk, no espresso)
+      { productSlug: "ceremonial-matcha-latte", optionSlug: "size-regular", isDefault: true, displayOrder: 1 },
+      { productSlug: "ceremonial-matcha-latte", optionSlug: "size-large", displayOrder: 2 },
+      { productSlug: "ceremonial-matcha-latte", optionSlug: "addon-vanilla", displayOrder: 3 },
+
+      // Artisanal Butter Croissant & Pain au Chocolat: No beverage sizes, no beverage add-ons
+    ];
+
+    let linkCount = 0;
+    for (const link of productCustomizationLinks) {
+      const productId = insertedProducts[link.productSlug];
+      const customizationOptionId = insertedOptions[link.optionSlug];
+      if (!productId || !customizationOptionId) continue;
+
+      await db
+        .insert(schema.productCustomizations)
+        .values({
+          productId,
+          customizationOptionId,
+          isDefault: link.isDefault || false,
+          displayOrder: link.displayOrder || 0,
+        })
+        .onConflictDoUpdate({
+          target: [schema.productCustomizations.productId, schema.productCustomizations.customizationOptionId],
+          set: {
+            isDefault: link.isDefault || false,
+            displayOrder: link.displayOrder || 0,
+          },
+        });
+      linkCount++;
+    }
+    console.log(`✓ Seeded ${linkCount} product-customization mappings.`);
+
+    // Seed ingredient deltas for customizations
+    // Clear previous deltas to keep seed idempotent
+    await db.delete(schema.customizationIngredientDeltas);
+
+    const deltaData = [
+      // 1. Extra Espresso Shot (applies universally to any coffee product): +9g Specialty Espresso Blend Beans
+      {
+        customizationOptionSlug: "addon-extra-shot",
+        productSlug: null,
+        ingredientName: "Specialty Espresso Blend Beans",
+        deltaQuantity: 9,
+        replacesIngredientName: null,
+      },
+      // 2. Madagascar Vanilla (applies universally): +20ml Madagascar Vanilla Syrup
+      {
+        customizationOptionSlug: "addon-vanilla",
+        productSlug: null,
+        ingredientName: "Madagascar Vanilla Syrup",
+        deltaQuantity: 20,
+        replacesIngredientName: null,
+      },
+      // 3. Barista Oat Milk substitution: Replaces Organic Whole Milk with Barista Oat Milk (1:1)
+      {
+        customizationOptionSlug: "addon-oat-milk",
+        productSlug: null,
+        ingredientName: "Barista Oat Milk",
+        deltaQuantity: 0,
+        replacesIngredientName: "Organic Whole Milk",
+      },
+      // 4. Large size deltas per product:
+      // Cappuccino Large (350ml): +70ml Organic Whole Milk
+      {
+        customizationOptionSlug: "size-large",
+        productSlug: "cappuccino",
+        ingredientName: "Organic Whole Milk",
+        deltaQuantity: 70,
+        replacesIngredientName: null,
+      },
+      // Flat White Large (350ml): +70ml Organic Whole Milk
+      {
+        customizationOptionSlug: "size-large",
+        productSlug: "flat-white",
+        ingredientName: "Organic Whole Milk",
+        deltaQuantity: 70,
+        replacesIngredientName: null,
+      },
+      // Iced Vanilla Latte Large (350ml): +70ml Organic Whole Milk
+      {
+        customizationOptionSlug: "size-large",
+        productSlug: "iced-vanilla-bean-latte",
+        ingredientName: "Organic Whole Milk",
+        deltaQuantity: 70,
+        replacesIngredientName: null,
+      },
+      // Cold Brew Large (350ml): +10g Espresso Beans, +100ml Purified Water
+      {
+        customizationOptionSlug: "size-large",
+        productSlug: "single-origin-cold-brew",
+        ingredientName: "Specialty Espresso Blend Beans",
+        deltaQuantity: 10,
+        replacesIngredientName: null,
+      },
+      {
+        customizationOptionSlug: "size-large",
+        productSlug: "single-origin-cold-brew",
+        ingredientName: "Purified Filter Water",
+        deltaQuantity: 100,
+        replacesIngredientName: null,
+      },
+      // Ceremonial Matcha Latte Large (350ml): +2g Matcha Powder, +70ml Oat Milk
+      {
+        customizationOptionSlug: "size-large",
+        productSlug: "ceremonial-matcha-latte",
+        ingredientName: "Ceremonial Uji Matcha Powder",
+        deltaQuantity: 2,
+        replacesIngredientName: null,
+      },
+      {
+        customizationOptionSlug: "size-large",
+        productSlug: "ceremonial-matcha-latte",
+        ingredientName: "Barista Oat Milk",
+        deltaQuantity: 70,
+        replacesIngredientName: null,
+      },
+    ];
+
+    let deltaCount = 0;
+    for (const d of deltaData) {
+      const customizationOptionId = insertedOptions[d.customizationOptionSlug];
+      const ingredientId = insertedIngredients[d.ingredientName];
+      const replacesIngredientId = d.replacesIngredientName ? insertedIngredients[d.replacesIngredientName] : null;
+      const productId = d.productSlug ? insertedProducts[d.productSlug] : null;
+
+      if (!customizationOptionId || !ingredientId) continue;
+
+      await db.insert(schema.customizationIngredientDeltas).values({
+        customizationOptionId,
+        productId,
+        ingredientId,
+        deltaQuantity: d.deltaQuantity,
+        replacesIngredientId,
+      });
+      deltaCount++;
+    }
+    console.log(`✓ Seeded ${deltaCount} customization recipe ingredient deltas.`);
+
     console.log("✅ Seed completed successfully.");
     await sql.end();
     process.exit(0);

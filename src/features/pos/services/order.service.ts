@@ -1,8 +1,17 @@
 import { db } from "@/server/db";
-import { orders, orderItems, products, payments } from "@/server/db/schema";
-import { eq, desc, inArray } from "drizzle-orm";
+import {
+  orders,
+  orderItems,
+  orderItemCustomizations,
+  products,
+  productCustomizations,
+  customizationOptions,
+  payments,
+} from "@/server/db/schema";
+import { eq, desc, inArray, sql } from "drizzle-orm";
 import { CreateOrderInput } from "../types";
 import { consumeIngredientsForOrder } from "@/features/inventory/services/inventory.service";
+import { calculateIncludedGstPaise, formatPaise } from "@/lib/currency";
 
 export class OrderTransitionError extends Error {
   constructor(message: string) {
@@ -23,7 +32,7 @@ export async function createOrder(input: CreateOrderInput) {
   return await db.transaction(async (tx) => {
     const productIds = input.items.map((i) => i.productId);
 
-    // Fetch authoritative product data from PostgreSQL
+    // 1. Fetch authoritative product data from PostgreSQL
     const dbProducts = await tx
       .select({
         id: products.id,
@@ -51,7 +60,35 @@ export async function createOrder(input: CreateOrderInput) {
       }
     }
 
-    // Calculate line items and totals with snapshot prices
+    // 2. Fetch all valid product customizations for the involved products
+    const validProductCustomizations = await tx
+      .select({
+        productId: productCustomizations.productId,
+        optionId: customizationOptions.id,
+        slug: customizationOptions.slug,
+        name: customizationOptions.name,
+        type: customizationOptions.type,
+        priceAdjustmentPaise: sql<number>`COALESCE(${productCustomizations.priceAdjustmentPaise}, ${customizationOptions.priceAdjustmentPaise})`,
+        isDefault: productCustomizations.isDefault,
+      })
+      .from(productCustomizations)
+      .innerJoin(
+        customizationOptions,
+        eq(productCustomizations.customizationOptionId, customizationOptions.id)
+      )
+      .where(
+        inArray(productCustomizations.productId, productIds)
+      );
+
+    // Group valid customizations by product ID
+    const validCustomizationMap = new Map<string, typeof validProductCustomizations>();
+    for (const pc of validProductCustomizations) {
+      const list = validCustomizationMap.get(pc.productId) || [];
+      list.push(pc);
+      validCustomizationMap.set(pc.productId, list);
+    }
+
+    // 3. Validate customizations, calculate authoritative line prices, and build snapshot items
     let subtotalPaise = 0;
     const itemsToInsert: Array<{
       productId: string;
@@ -59,37 +96,129 @@ export async function createOrder(input: CreateOrderInput) {
       unitPricePaise: number;
       quantity: number;
       subtotalPaise: number;
+      selectedSize?: string;
+      customizationsSummary?: string;
+      customizationsSnapshot: Array<{
+        id: string;
+        name: string;
+        type: string;
+        priceAdjustmentPaise: number;
+      }>;
       notes?: string;
     }> = [];
 
     for (const item of input.items) {
       const prod = productMap.get(item.productId)!;
-      const itemSubtotal = prod.pricePaise * item.quantity;
+      const validOptions = validCustomizationMap.get(prod.id) || [];
+      const validOptionMap = new Map(validOptions.map((o) => [o.optionId, o]));
+
+      const requestedOptionIds = item.customizationOptionIds || [];
+
+      // Validate uniqueness
+      const uniqueIds = new Set(requestedOptionIds);
+      if (uniqueIds.size !== requestedOptionIds.length) {
+        throw new Error(`Duplicate customization options selected for product: ${prod.name}`);
+      }
+
+      // Validate each option applies to this product
+      const resolvedOptions: Array<{
+        id: string;
+        name: string;
+        type: string;
+        priceAdjustmentPaise: number;
+      }> = [];
+
+      let selectedSizeLabel: string | undefined = item.selectedSize;
+      let sizeOptionsCount = 0;
+
+      for (const optId of requestedOptionIds) {
+        const optionDef = validOptionMap.get(optId);
+        if (!optionDef) {
+          throw new Error(
+            `Customization option is not applicable or valid for product: ${prod.name}`
+          );
+        }
+
+        if (optionDef.type === "size") {
+          sizeOptionsCount++;
+          selectedSizeLabel = optionDef.name;
+        }
+
+        resolvedOptions.push({
+          id: optionDef.optionId,
+          name: optionDef.name,
+          type: optionDef.type,
+          priceAdjustmentPaise: Number(optionDef.priceAdjustmentPaise),
+        });
+      }
+
+      // Mutually exclusive size check: maximum 1 size per item
+      if (sizeOptionsCount > 1) {
+        throw new Error(`Multiple beverage sizes cannot be selected for: ${prod.name}`);
+      }
+
+      // If no size was explicitly passed in requestedOptionIds but product has sizes, find default size
+      if (sizeOptionsCount === 0) {
+        const defaultSizeOption = validOptions.find((o) => o.type === "size" && o.isDefault);
+        if (defaultSizeOption) {
+          selectedSizeLabel = defaultSizeOption.name;
+          resolvedOptions.unshift({
+            id: defaultSizeOption.optionId,
+            name: defaultSizeOption.name,
+            type: defaultSizeOption.type,
+            priceAdjustmentPaise: Number(defaultSizeOption.priceAdjustmentPaise),
+          });
+        }
+      }
+
+      // Calculate authoritative unit price: base price + sum(price adjustments)
+      const surchargesPaise = resolvedOptions.reduce(
+        (sum, opt) => sum + opt.priceAdjustmentPaise,
+        0
+      );
+      const unitPricePaise = prod.pricePaise + surchargesPaise;
+      const itemSubtotal = unitPricePaise * item.quantity;
       subtotalPaise += itemSubtotal;
+
+      // Build readable summary for ticket display
+      const summaryParts: string[] = [];
+      if (selectedSizeLabel) {
+        summaryParts.push(selectedSizeLabel);
+      }
+      for (const opt of resolvedOptions) {
+        if (opt.type !== "size") {
+          const surchargeText = opt.priceAdjustmentPaise > 0 ? ` (+${formatPaise(opt.priceAdjustmentPaise)})` : "";
+          summaryParts.push(`${opt.name}${surchargeText}`);
+        }
+      }
+      const customizationsSummary = summaryParts.length > 0 ? summaryParts.join(", ") : undefined;
 
       itemsToInsert.push({
         productId: prod.id,
-        productName: prod.name, // Preserved snapshot name
-        unitPricePaise: prod.pricePaise, // Preserved snapshot unit price
+        productName: prod.name,
+        unitPricePaise,
         quantity: item.quantity,
         subtotalPaise: itemSubtotal,
+        selectedSize: selectedSizeLabel,
+        customizationsSummary,
+        customizationsSnapshot: resolvedOptions,
         notes: item.notes,
       });
     }
 
     const discountPaise = 0; // Extensible for future promotions
-    const taxPaise = 0; // Inclusive tax in paise
-    const totalPaise = subtotalPaise - discountPaise + taxPaise;
+    const taxPaise = calculateIncludedGstPaise(subtotalPaise); // Centralized 5% inclusive GST
+    const totalPaise = subtotalPaise - discountPaise; // Menu prices are tax-inclusive
 
     const orderNumber = generateOrderNumber();
 
-    // Insert order header
+    // 4. Insert order header
     const [newOrder] = await tx
       .insert(orders)
       .values({
         orderNumber,
         orderType: input.orderType,
-        tableNumber: input.tableNumber || null,
+        tableNumber: input.orderType === "takeaway" ? null : (input.tableNumber || null),
         customerName: input.customerName || null,
         notes: input.notes || null,
         status: "pending",
@@ -101,7 +230,7 @@ export async function createOrder(input: CreateOrderInput) {
       })
       .returning();
 
-    // Insert order line items
+    // 5. Insert order line items
     const insertedItems = await tx
       .insert(orderItems)
       .values(
@@ -111,21 +240,47 @@ export async function createOrder(input: CreateOrderInput) {
           productName: item.productName,
           unitPricePaise: item.unitPricePaise,
           quantity: item.quantity,
-          subtotalPaise: itemSubtotalPaise(item.unitPricePaise, item.quantity),
+          subtotalPaise: item.subtotalPaise,
+          selectedSize: item.selectedSize || null,
+          customizationsSummary: item.customizationsSummary || null,
+          customizations: item.customizationsSnapshot,
           notes: item.notes || null,
         }))
       )
       .returning();
+
+    // 6. Insert relational records in order_item_customizations
+    const customizationRowsToInsert: Array<{
+      orderItemId: string;
+      customizationOptionId: string;
+      name: string;
+      type: string;
+      priceAdjustmentPaise: number;
+    }> = [];
+
+    for (let idx = 0; idx < insertedItems.length; idx++) {
+      const inserted = insertedItems[idx];
+      const source = itemsToInsert[idx];
+      for (const opt of source.customizationsSnapshot) {
+        customizationRowsToInsert.push({
+          orderItemId: inserted.id,
+          customizationOptionId: opt.id,
+          name: opt.name,
+          type: opt.type,
+          priceAdjustmentPaise: opt.priceAdjustmentPaise,
+        });
+      }
+    }
+
+    if (customizationRowsToInsert.length > 0) {
+      await tx.insert(orderItemCustomizations).values(customizationRowsToInsert);
+    }
 
     return {
       ...newOrder,
       items: insertedItems,
     };
   });
-}
-
-function itemSubtotalPaise(price: number, quantity: number): number {
-  return price * quantity;
 }
 
 export async function getOrders(statusFilter?: string) {

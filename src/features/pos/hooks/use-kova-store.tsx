@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo } from "react";
 import {
   Category,
   Product,
@@ -8,12 +8,14 @@ import {
   Ingredient,
   INITIAL_CATEGORIES,
 } from "../views/mock-data";
+import { calculateIncludedGstPaise } from "@/lib/currency";
 
 export interface CartItem {
   product: Product;
   quantity: number;
   selectedSize?: string;
   selectedAddons?: string[];
+  customizationOptionIds?: string[];
   unitPricePaise: number;
   subtotalPaise: number;
   notes?: string;
@@ -27,6 +29,9 @@ interface RawBackendProduct {
   description: string;
   pricePaise: number;
   isAvailable: boolean;
+  sizes?: Array<{ id?: string; slug?: string; label: string; priceAdjustmentPaise?: number; isDefault?: boolean }>;
+  addons?: Array<{ id: string; slug?: string; name: string; type?: "addon" | "substitution"; priceAdjustmentPaise?: number; pricePaise?: number }>;
+  customizations?: Array<{ id: string; slug: string; name: string; type: "size" | "addon" | "substitution"; priceAdjustmentPaise: number; isDefault?: boolean }>;
 }
 
 interface RawBackendCategory {
@@ -54,12 +59,16 @@ export interface KovaStoreContextValue {
   isSubmitting: boolean;
   isLiveBackendConnected: boolean;
   notification: { message: string; type: "success" | "error" | "info" } | null;
+  currentUser: { id?: string; email: string; role: string } | null;
+  setCurrentUser: (u: { id?: string; email: string; role: string } | null) => void;
   addToCart: (
     product: Product,
     quantity?: number,
     selectedSize?: string,
     selectedAddons?: string[],
-    customNotes?: string
+    customNotes?: string,
+    customizationOptionIds?: string[],
+    calculatedUnitPricePaise?: number
   ) => void;
   updateCartQuantity: (index: number, quantity: number) => void;
   clearCart: () => void;
@@ -93,8 +102,13 @@ export function KovaProvider({ children }: { children: React.ReactNode }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isLiveBackendConnected, setIsLiveBackendConnected] = useState(false);
   const [notification, setNotification] = useState<{ message: string; type: "success" | "error" | "info" } | null>(null);
+  const [currentUser, setCurrentUser] = useState<{ id?: string; email: string; role: string } | null>(null);
 
   const isMountedRef = useRef(false);
+  const isFetchingProductsRef = useRef(false);
+  const productsFetchedRef = useRef(false);
+  const isFetchingOrdersRef = useRef(false);
+  const isFetchingInventoryRef = useRef(false);
 
   const showNotification = useCallback((message: string, type: "success" | "error" | "info" = "info") => {
     setNotification({ message, type });
@@ -103,14 +117,19 @@ export function KovaProvider({ children }: { children: React.ReactNode }) {
     }, 4000);
   }, []);
 
-  // Fetch live products & categories from authoritative backend
-  const fetchProducts = useCallback(async () => {
+  // Fetch live products & categories from authoritative backend (deduplicated & guarded)
+  const fetchProducts = useCallback(async (force = false) => {
+    if (isFetchingProductsRef.current || (productsFetchedRef.current && !force)) {
+      return;
+    }
+    isFetchingProductsRef.current = true;
     try {
       const res = await fetch("/api/products", { credentials: "include" });
       if (res.ok) {
         const json = await res.json();
         if (json.success && json.data?.categories?.length > 0) {
           setIsLiveBackendConnected(true);
+          productsFetchedRef.current = true;
           const enriched: Category[] = json.data.categories.map((cat: RawBackendCategory) => ({
             id: cat.id,
             name: cat.name,
@@ -130,8 +149,9 @@ export function KovaProvider({ children }: { children: React.ReactNode }) {
                 pricePaise: prod.pricePaise, // Authoritative price from DB
                 isAvailable: prod.isAvailable,
                 image: fallbackProd?.image || "https://images.unsplash.com/photo-1510591509098-f4fdc6d0ff04?auto=format&fit=crop&w=800&q=80",
-                sizes: fallbackProd?.sizes,
-                addons: fallbackProd?.addons,
+                sizes: prod.sizes && prod.sizes.length > 0 ? prod.sizes : fallbackProd?.sizes,
+                addons: prod.addons && prod.addons.length > 0 ? prod.addons : fallbackProd?.addons,
+                customizations: prod.customizations || fallbackProd?.customizations,
               };
             }),
           }));
@@ -140,11 +160,15 @@ export function KovaProvider({ children }: { children: React.ReactNode }) {
       }
     } catch {
       // Backend unreachable or offline
+    } finally {
+      isFetchingProductsRef.current = false;
     }
   }, []);
 
-  // Fetch live orders from authoritative backend
+  // Fetch live orders from authoritative backend (guarded against concurrent fetches)
   const fetchOrders = useCallback(async () => {
+    if (isFetchingOrdersRef.current) return;
+    isFetchingOrdersRef.current = true;
     try {
       const res = await fetch("/api/orders", { credentials: "include" });
       if (res.ok) {
@@ -155,11 +179,15 @@ export function KovaProvider({ children }: { children: React.ReactNode }) {
           return;
         }
       }
-    } catch {}
+    } catch {} finally {
+      isFetchingOrdersRef.current = false;
+    }
   }, []);
 
-  // Fetch live inventory from authoritative backend
+  // Fetch live inventory from authoritative backend (guarded against concurrent fetches)
   const fetchInventory = useCallback(async () => {
+    if (isFetchingInventoryRef.current) return;
+    isFetchingInventoryRef.current = true;
     try {
       const res = await fetch("/api/inventory", { credentials: "include" });
       if (res.ok) {
@@ -170,30 +198,50 @@ export function KovaProvider({ children }: { children: React.ReactNode }) {
           return;
         }
       }
-    } catch {}
+    } catch {} finally {
+      isFetchingInventoryRef.current = false;
+    }
   }, []);
 
+  // Initial mount: Only fetch products needed for the POS catalog
   useEffect(() => {
     if (!isMountedRef.current) {
       isMountedRef.current = true;
       void fetchProducts();
-      void fetchOrders();
-      void fetchInventory();
     }
-  }, [fetchProducts, fetchOrders, fetchInventory]);
+  }, [fetchProducts]);
 
-  // Cart actions: Authoritative base pricing (no client-side price multipliers)
+  // Cart actions: Authoritative unit pricing with customizations
   const addToCart = useCallback(
-    (product: Product, quantity = 1, selectedSize?: string, selectedAddons?: string[], customNotes?: string) => {
-      // Authoritative unit price is strictly the database product price
-      const unitPrice = product.pricePaise;
+    (
+      product: Product,
+      quantity = 1,
+      selectedSize?: string,
+      selectedAddons?: string[],
+      customNotes?: string,
+      customizationOptionIds?: string[],
+      calculatedUnitPricePaise?: number
+    ) => {
+      // Authoritative unit price: base price + size surcharge + addons surcharges
+      let unitPrice = calculatedUnitPricePaise;
+      if (unitPrice === undefined) {
+        const sizeOpt = product.sizes?.find((s) => s.label === selectedSize);
+        const sizeSurcharge = sizeOpt?.priceAdjustmentPaise ?? 0;
+        const activeAddons = (product.addons || []).filter((a) => selectedAddons?.includes(a.id));
+        const addonsSurcharge = activeAddons.reduce(
+          (sum, a) => sum + (a.priceAdjustmentPaise ?? a.pricePaise ?? 0),
+          0
+        );
+        unitPrice = product.pricePaise + sizeSurcharge + addonsSurcharge;
+      }
 
       setCart((prev) => {
+        const optKey = (customizationOptionIds || []).slice().sort().join(",");
         const existingIdx = prev.findIndex(
           (item) =>
             item.product.id === product.id &&
             item.selectedSize === selectedSize &&
-            JSON.stringify(item.selectedAddons) === JSON.stringify(selectedAddons)
+            (item.customizationOptionIds || []).slice().sort().join(",") === optKey
         );
 
         if (existingIdx >= 0) {
@@ -215,8 +263,9 @@ export function KovaProvider({ children }: { children: React.ReactNode }) {
             quantity,
             selectedSize,
             selectedAddons,
-            unitPricePaise: unitPrice,
-            subtotalPaise: unitPrice * quantity,
+            customizationOptionIds,
+            unitPricePaise: unitPrice!,
+            subtotalPaise: unitPrice! * quantity,
             notes: customNotes,
           },
         ];
@@ -247,9 +296,9 @@ export function KovaProvider({ children }: { children: React.ReactNode }) {
     setCart([]);
   }, []);
 
-  // Cart calculations: Menu catalog prices are tax-inclusive (taxPaise = 0 per backend contract)
+  // Cart calculations: Menu catalog prices are tax-inclusive
   const cartSubtotalPaise = cart.reduce((sum, item) => sum + item.subtotalPaise, 0);
-  const cartTaxPaise = 0; // Tax is inclusive in menu price
+  const cartTaxPaise = calculateIncludedGstPaise(cartSubtotalPaise);
   const cartTotalPaise = cartSubtotalPaise;
 
   // Submit Order to backend (no fake fallback simulation)
@@ -269,13 +318,9 @@ export function KovaProvider({ children }: { children: React.ReactNode }) {
         items: cart.map((item) => ({
           productId: item.product.id,
           quantity: item.quantity,
-          notes: [
-            item.selectedSize ? `Size: ${item.selectedSize}` : "",
-            item.selectedAddons && item.selectedAddons.length > 0 ? `Addons: ${item.selectedAddons.join(", ")}` : "",
-            item.notes || "",
-          ]
-            .filter(Boolean)
-            .join("; "),
+          selectedSize: item.selectedSize,
+          customizationOptionIds: item.customizationOptionIds || [],
+          notes: item.notes?.trim() || undefined,
         })),
       };
 
@@ -403,36 +448,71 @@ export function KovaProvider({ children }: { children: React.ReactNode }) {
     [showNotification, fetchInventory]
   );
 
-  const value: KovaStoreContextValue = {
-    categories,
-    orders,
-    ingredients,
-    cart,
-    orderType,
-    setOrderType,
-    tableNumber,
-    setTableNumber,
-    customerName,
-    setCustomerName,
-    orderNotes,
-    setOrderNotes,
-    isSubmitting,
-    isLiveBackendConnected,
-    notification,
-    addToCart,
-    updateCartQuantity,
-    clearCart,
-    cartSubtotalPaise,
-    cartTaxPaise,
-    cartTotalPaise,
-    submitOrder,
-    updateOrderStatus,
-    restockItem,
-    showNotification,
-    fetchOrders,
-    fetchInventory,
-    fetchProducts,
-  };
+  const value: KovaStoreContextValue = useMemo(
+    () => ({
+      categories,
+      orders,
+      ingredients,
+      cart,
+      orderType,
+      setOrderType,
+      tableNumber,
+      setTableNumber,
+      customerName,
+      setCustomerName,
+      orderNotes,
+      setOrderNotes,
+      isSubmitting,
+      isLiveBackendConnected,
+      notification,
+      currentUser,
+      setCurrentUser,
+      addToCart,
+      updateCartQuantity,
+      clearCart,
+      cartSubtotalPaise,
+      cartTaxPaise,
+      cartTotalPaise,
+      submitOrder,
+      updateOrderStatus,
+      restockItem,
+      showNotification,
+      fetchOrders,
+      fetchInventory,
+      fetchProducts,
+    }),
+    [
+      categories,
+      orders,
+      ingredients,
+      cart,
+      orderType,
+      setOrderType,
+      tableNumber,
+      setTableNumber,
+      customerName,
+      setCustomerName,
+      orderNotes,
+      setOrderNotes,
+      isSubmitting,
+      isLiveBackendConnected,
+      notification,
+      currentUser,
+      addToCart,
+      updateCartQuantity,
+      clearCart,
+      cartSubtotalPaise,
+      cartTaxPaise,
+      cartTotalPaise,
+      submitOrder,
+      updateOrderStatus,
+      restockItem,
+      showNotification,
+      fetchOrders,
+      fetchInventory,
+      fetchProducts,
+    ]
+  );
 
   return <KovaContext.Provider value={value}>{children}</KovaContext.Provider>;
 }

@@ -1,3 +1,30 @@
+export interface ProductCustomization {
+  id: string;
+  slug: string;
+  name: string;
+  type: "size" | "addon" | "substitution";
+  priceAdjustmentPaise: number;
+  isDefault?: boolean;
+}
+
+export interface ProductSize {
+  id?: string;
+  slug?: string;
+  label: string;
+  priceAdjustmentPaise?: number;
+  priceMultiplier?: number;
+  isDefault?: boolean;
+}
+
+export interface ProductAddon {
+  id: string;
+  slug?: string;
+  name: string;
+  type?: "addon" | "substitution";
+  pricePaise?: number;
+  priceAdjustmentPaise?: number;
+}
+
 export interface Product {
   id: string;
   categoryId: string;
@@ -7,8 +34,9 @@ export interface Product {
   pricePaise: number;
   isAvailable: boolean;
   image: string;
-  sizes?: Array<{ label: string; priceMultiplier: number; isDefault?: boolean }>;
-  addons?: Array<{ id: string; name: string; pricePaise: number }>;
+  sizes?: ProductSize[];
+  addons?: ProductAddon[];
+  customizations?: ProductCustomization[];
 }
 
 export interface Category {
@@ -28,6 +56,14 @@ export interface OrderItem {
   unitPricePaise: number;
   quantity: number;
   subtotalPaise: number;
+  selectedSize?: string;
+  customizationsSummary?: string;
+  customizations?: Array<{
+    id: string;
+    name: string;
+    type: string;
+    priceAdjustmentPaise: number;
+  }>;
   notes?: string;
   size?: string;
 }
@@ -93,13 +129,13 @@ export const INITIAL_CATEGORIES: Category[] = [
         isAvailable: true,
         image: "https://images.unsplash.com/photo-1534778101976-62847782c213?auto=format&fit=crop&w=800&q=80",
         sizes: [
-          { label: "Standard 8oz", priceMultiplier: 1.0, isDefault: true },
-          { label: "Large 12oz", priceMultiplier: 1.0 },
+          { label: "Regular · 240 ml", priceMultiplier: 1.0, isDefault: true },
+          { label: "Large · 350 ml", priceMultiplier: 1.0 },
         ],
         addons: [
-          { id: "add-oat", name: "Barista Oat Milk", pricePaise: 0 },
-          { id: "add-shot", name: "Extra Espresso Shot", pricePaise: 0 },
-          { id: "add-vanilla", name: "Madagascar Vanilla", pricePaise: 0 },
+          { id: "add-oat", name: "Barista Oat Milk", pricePaise: 3000 },
+          { id: "add-shot", name: "Extra Espresso Shot", pricePaise: 5000 },
+          { id: "add-vanilla", name: "Madagascar Vanilla", pricePaise: 3000 },
         ],
       },
       {
@@ -111,11 +147,9 @@ export const INITIAL_CATEGORIES: Category[] = [
         pricePaise: 18000,
         isAvailable: true,
         image: "https://images.unsplash.com/photo-1510591509098-f4fdc6d0ff04?auto=format&fit=crop&w=800&q=80",
-        sizes: [
-          { label: "Doppio (2oz)", priceMultiplier: 1.0, isDefault: true },
-        ],
+        sizes: undefined,
         addons: [
-          { id: "add-dash-milk", name: "Dash of Warm Milk", pricePaise: 0 },
+          { id: "add-shot", name: "Extra Espresso Shot", pricePaise: 5000 },
         ],
       },
       {
@@ -128,11 +162,13 @@ export const INITIAL_CATEGORIES: Category[] = [
         isAvailable: true,
         image: "https://images.unsplash.com/photo-1577968897966-3d4325b36b61?auto=format&fit=crop&w=800&q=80",
         sizes: [
-          { label: "6oz Ceramic", priceMultiplier: 1.0, isDefault: true },
+          { label: "Regular · 240 ml", priceMultiplier: 1.0, isDefault: true },
+          { label: "Large · 350 ml", priceMultiplier: 1.0 },
         ],
         addons: [
-          { id: "add-oat", name: "Barista Oat Milk", pricePaise: 0 },
-          { id: "add-shot", name: "Extra Espresso Shot", pricePaise: 0 },
+          { id: "add-oat", name: "Barista Oat Milk", pricePaise: 3000 },
+          { id: "add-shot", name: "Extra Espresso Shot", pricePaise: 5000 },
+          { id: "add-vanilla", name: "Madagascar Vanilla", pricePaise: 3000 },
         ],
       },
     ],
@@ -154,12 +190,12 @@ export const INITIAL_CATEGORIES: Category[] = [
         isAvailable: true,
         image: "https://images.unsplash.com/photo-1517701550927-30cf4ba1dba5?auto=format&fit=crop&w=800&q=80",
         sizes: [
-          { label: "Medium 12oz", priceMultiplier: 1.0, isDefault: true },
-          { label: "Large 16oz", priceMultiplier: 1.0 },
+          { label: "Regular · 240 ml", priceMultiplier: 1.0, isDefault: true },
+          { label: "Large · 350 ml", priceMultiplier: 1.0 },
         ],
         addons: [
-          { id: "add-oat", name: "Barista Oat Milk", pricePaise: 0 },
-          { id: "add-caramel", name: "Salted Caramel Drizzle", pricePaise: 0 },
+          { id: "add-oat", name: "Barista Oat Milk", pricePaise: 3000 },
+          { id: "add-shot", name: "Extra Espresso Shot", pricePaise: 5000 },
         ],
       },
       {
@@ -172,11 +208,11 @@ export const INITIAL_CATEGORIES: Category[] = [
         isAvailable: true,
         image: "https://images.unsplash.com/photo-1517256064527-09c73fc73e38?auto=format&fit=crop&w=800&q=80",
         sizes: [
-          { label: "12oz Glass", priceMultiplier: 1.0, isDefault: true },
-          { label: "16oz Glass", priceMultiplier: 1.0 },
+          { label: "Regular · 240 ml", priceMultiplier: 1.0, isDefault: true },
+          { label: "Large · 350 ml", priceMultiplier: 1.0 },
         ],
         addons: [
-          { id: "add-sweet-foam", name: "Vanilla Cold Foam", pricePaise: 0 },
+          { id: "add-vanilla", name: "Madagascar Vanilla", pricePaise: 3000 },
         ],
       },
     ],
@@ -198,11 +234,11 @@ export const INITIAL_CATEGORIES: Category[] = [
         isAvailable: true,
         image: "https://images.unsplash.com/photo-1536256263959-770b48d82b0a?auto=format&fit=crop&w=800&q=80",
         sizes: [
-          { label: "Standard 10oz", priceMultiplier: 1.0, isDefault: true },
+          { label: "Regular · 240 ml", priceMultiplier: 1.0, isDefault: true },
+          { label: "Large · 350 ml", priceMultiplier: 1.0 },
         ],
         addons: [
-          { id: "add-vanilla", name: "Madagascar Vanilla", pricePaise: 0 },
-          { id: "add-honey", name: "Raw Wildflower Honey", pricePaise: 0 },
+          { id: "add-vanilla", name: "Madagascar Vanilla", pricePaise: 3000 },
         ],
       },
     ],

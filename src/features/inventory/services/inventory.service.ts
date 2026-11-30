@@ -1,5 +1,11 @@
 import { db } from "@/server/db";
-import { ingredients, recipes, stockMovements, orderItems } from "@/server/db/schema";
+import {
+  ingredients,
+  recipes,
+  stockMovements,
+  orderItems,
+  customizationIngredientDeltas,
+} from "@/server/db/schema";
 import { eq, inArray, asc } from "drizzle-orm";
 import { RestockInput } from "../types";
 
@@ -125,17 +131,92 @@ export async function consumeIngredientsForOrder(
     .from(recipes)
     .where(inArray(recipes.productId, productIds));
 
-  // 5. Aggregate required ingredients across all items
+  // Extract all customization option IDs present in the items' snapshot
+  const allOptionIds: string[] = [];
+  for (const item of items) {
+    if (Array.isArray(item.customizations)) {
+      for (const c of item.customizations as Array<{ id: string }>) {
+        if (c.id && !allOptionIds.includes(c.id)) {
+          allOptionIds.push(c.id);
+        }
+      }
+    }
+  }
+
+  // Fetch recipe ingredient deltas for active customization options
+  let customizationDeltas: Array<{
+    customizationOptionId: string;
+    productId: string | null;
+    ingredientId: string;
+    deltaQuantity: number;
+    replacesIngredientId: string | null;
+  }> = [];
+
+  if (allOptionIds.length > 0) {
+    customizationDeltas = await tx
+      .select({
+        customizationOptionId: customizationIngredientDeltas.customizationOptionId,
+        productId: customizationIngredientDeltas.productId,
+        ingredientId: customizationIngredientDeltas.ingredientId,
+        deltaQuantity: customizationIngredientDeltas.deltaQuantity,
+        replacesIngredientId: customizationIngredientDeltas.replacesIngredientId,
+      })
+      .from(customizationIngredientDeltas)
+      .where(inArray(customizationIngredientDeltas.customizationOptionId, allOptionIds));
+  }
+
+  // 5. Aggregate required ingredients across all items with customization adjustments
   const requiredByIngredient: Record<string, number> = {};
 
   for (const item of items) {
     if (!item.productId) continue;
-    const itemRecipes = productRecipes.filter((r) => r.productId === item.productId);
 
+    // A. Start with base recipe requirements for 1 unit of this product
+    const unitIngredients: Record<string, number> = {};
+    const itemRecipes = productRecipes.filter((r) => r.productId === item.productId);
     for (const recipe of itemRecipes) {
-      const totalForProduct = recipe.quantityRequired * item.quantity;
-      requiredByIngredient[recipe.ingredientId] =
-        (requiredByIngredient[recipe.ingredientId] || 0) + totalForProduct;
+      unitIngredients[recipe.ingredientId] = recipe.quantityRequired;
+    }
+
+    // B. Apply customization ingredient adjustments
+    const itemCustomizations = Array.isArray(item.customizations)
+      ? (item.customizations as Array<{ id: string; type: string }>)
+      : [];
+    const itemOptionIds = itemCustomizations.map((c) => c.id);
+
+    const relevantDeltas = customizationDeltas.filter(
+      (d) =>
+        itemOptionIds.includes(d.customizationOptionId) &&
+        (d.productId === item.productId || d.productId === null)
+    );
+
+    // B.1 Apply additive deltas (e.g., extra shot, vanilla, large size milk/beans/water)
+    for (const delta of relevantDeltas) {
+      if (delta.deltaQuantity > 0 && !delta.replacesIngredientId) {
+        unitIngredients[delta.ingredientId] =
+          (unitIngredients[delta.ingredientId] || 0) + delta.deltaQuantity;
+      }
+    }
+
+    // B.2 Apply ingredient substitutions (e.g., oat milk substituting 100% of whole milk)
+    for (const delta of relevantDeltas) {
+      if (delta.replacesIngredientId) {
+        const originalQty = unitIngredients[delta.replacesIngredientId] || 0;
+        if (originalQty > 0) {
+          // Transfer entire required volume to substituting ingredient
+          unitIngredients[delta.ingredientId] =
+            (unitIngredients[delta.ingredientId] || 0) + originalQty;
+          unitIngredients[delta.replacesIngredientId] = 0;
+        }
+      }
+    }
+
+    // C. Multiply by item quantity and aggregate
+    for (const [ingId, qty] of Object.entries(unitIngredients)) {
+      if (qty > 0) {
+        requiredByIngredient[ingId] =
+          (requiredByIngredient[ingId] || 0) + qty * item.quantity;
+      }
     }
   }
 

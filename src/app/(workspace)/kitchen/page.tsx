@@ -220,12 +220,24 @@ export default function KitchenPage() {
                             {item.quantity}×
                           </span>
                           <div>
-                            <span className="font-semibold text-[#29241F]">
-                              {item.productName}
-                            </span>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-semibold text-[#29241F]">
+                                {item.productName}
+                              </span>
+                              {item.selectedSize && (
+                                <span className="text-[10px] font-medium text-[#716B63] bg-[#F7F5F0] px-1.5 py-0.5 rounded border border-[#E8E2D9]">
+                                  {item.selectedSize}
+                                </span>
+                              )}
+                            </div>
+                            {item.customizationsSummary && (
+                              <p className="text-[11px] text-[#76513B] mt-0.5 font-medium">
+                                ↳ {item.customizationsSummary}
+                              </p>
+                            )}
                             {item.notes && (
                               <p className="text-[11px] text-[#A15D16] mt-0.5 font-medium">
-                                ↳ {item.notes}
+                                Note: {item.notes}
                               </p>
                             )}
                           </div>

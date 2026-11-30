@@ -8,6 +8,7 @@ import {
   uniqueIndex,
   index,
   check,
+  jsonb,
 } from "drizzle-orm/pg-core";
 import { relations, sql } from "drizzle-orm";
 
@@ -75,6 +76,7 @@ export const productsRelations = relations(products, ({ one, many }) => ({
   }),
   recipes: many(recipes),
   orderItems: many(orderItems),
+  customizations: many(productCustomizations),
 }));
 
 // ============================================================================
@@ -219,6 +221,9 @@ export const orderItems = pgTable(
     unitPricePaise: integer("unit_price_paise").notNull(), // Preserved historical snapshot price
     quantity: integer("quantity").notNull(),
     subtotalPaise: integer("subtotal_paise").notNull(),
+    selectedSize: text("selected_size"), // Preserved historical size variant (e.g. 'Regular · 240 ml', 'Large · 350 ml')
+    customizationsSummary: text("customizations_summary"), // Human-readable historical customization string
+    customizations: jsonb("customizations"), // Structured snapshot of applied customizations & surcharges
     notes: text("notes"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -233,7 +238,7 @@ export const orderItems = pgTable(
   ]
 );
 
-export const orderItemsRelations = relations(orderItems, ({ one }) => ({
+export const orderItemsRelations = relations(orderItems, ({ one, many }) => ({
   order: one(orders, {
     fields: [orderItems.orderId],
     references: [orders.id],
@@ -242,6 +247,7 @@ export const orderItemsRelations = relations(orderItems, ({ one }) => ({
     fields: [orderItems.productId],
     references: [products.id],
   }),
+  customizations: many(orderItemCustomizations),
 }));
 
 // ============================================================================
@@ -375,3 +381,184 @@ export const stockMovementsRelations = relations(stockMovements, ({ one }) => ({
     references: [orders.id],
   }),
 }));
+
+// ============================================================================
+// 6. PRODUCT CUSTOMIZATIONS & INGREDIENT RECIPE DELTAS
+// ============================================================================
+
+export const customizationOptions = pgTable(
+  "customization_options",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    slug: text("slug").notNull().unique(), // e.g., 'size-regular', 'size-large', 'addon-oat-milk', 'addon-extra-shot', 'addon-vanilla'
+    name: text("name").notNull(), // e.g., 'Regular · 240 ml', 'Large · 350 ml', 'Barista Oat Milk', etc.
+    type: text("type").notNull(), // 'size' | 'addon' | 'substitution'
+    priceAdjustmentPaise: integer("price_adjustment_paise").notNull().default(0),
+    displayOrder: integer("display_order").notNull().default(0),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("customization_options_slug_idx").on(table.slug),
+    index("customization_options_type_idx").on(table.type),
+    check(
+      "customization_options_type_check",
+      sql`${table.type} in ('size', 'addon', 'substitution')`
+    ),
+    check(
+      "customization_options_price_non_negative",
+      sql`${table.priceAdjustmentPaise} >= 0`
+    ),
+  ]
+);
+
+export const customizationOptionsRelations = relations(
+  customizationOptions,
+  ({ many }) => ({
+    productCustomizations: many(productCustomizations),
+    ingredientDeltas: many(customizationIngredientDeltas),
+    orderItemCustomizations: many(orderItemCustomizations),
+  })
+);
+
+export const productCustomizations = pgTable(
+  "product_customizations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    productId: uuid("product_id")
+      .notNull()
+      .references(() => products.id, { onDelete: "cascade" }),
+    customizationOptionId: uuid("customization_option_id")
+      .notNull()
+      .references(() => customizationOptions.id, { onDelete: "cascade" }),
+    priceAdjustmentPaise: integer("price_adjustment_paise"), // Optional override; falls back to customizationOptions.priceAdjustmentPaise if null
+    isDefault: boolean("is_default").notNull().default(false),
+    displayOrder: integer("display_order").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("product_customizations_prod_opt_idx").on(
+      table.productId,
+      table.customizationOptionId
+    ),
+    index("product_customizations_product_id_idx").on(table.productId),
+    index("product_customizations_option_id_idx").on(table.customizationOptionId),
+  ]
+);
+
+export const productCustomizationsRelations = relations(
+  productCustomizations,
+  ({ one }) => ({
+    product: one(products, {
+      fields: [productCustomizations.productId],
+      references: [products.id],
+    }),
+    customizationOption: one(customizationOptions, {
+      fields: [productCustomizations.customizationOptionId],
+      references: [customizationOptions.id],
+    }),
+  })
+);
+
+export const customizationIngredientDeltas = pgTable(
+  "customization_ingredient_deltas",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    customizationOptionId: uuid("customization_option_id")
+      .notNull()
+      .references(() => customizationOptions.id, { onDelete: "cascade" }),
+    productId: uuid("product_id").references(() => products.id, {
+      onDelete: "cascade",
+    }), // Nullable: if set, applies specifically to this product; if null, applies across all applicable products
+    ingredientId: uuid("ingredient_id")
+      .notNull()
+      .references(() => ingredients.id, { onDelete: "restrict" }),
+    deltaQuantity: integer("delta_quantity").notNull().default(0), // Quantity to add (e.g., +70 ml, +9 g). 0 for 1:1 substitution
+    replacesIngredientId: uuid("replaces_ingredient_id").references(
+      () => ingredients.id,
+      { onDelete: "restrict" }
+    ), // Nullable: if set, substitutes for all usage of this ingredient in the item
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("customization_deltas_option_id_idx").on(table.customizationOptionId),
+    index("customization_deltas_product_id_idx").on(table.productId),
+    index("customization_deltas_ingredient_id_idx").on(table.ingredientId),
+    check(
+      "customization_deltas_quantity_non_negative",
+      sql`${table.deltaQuantity} >= 0`
+    ),
+  ]
+);
+
+export const customizationIngredientDeltasRelations = relations(
+  customizationIngredientDeltas,
+  ({ one }) => ({
+    customizationOption: one(customizationOptions, {
+      fields: [customizationIngredientDeltas.customizationOptionId],
+      references: [customizationOptions.id],
+    }),
+    product: one(products, {
+      fields: [customizationIngredientDeltas.productId],
+      references: [products.id],
+    }),
+    ingredient: one(ingredients, {
+      fields: [customizationIngredientDeltas.ingredientId],
+      references: [ingredients.id],
+    }),
+    replacesIngredient: one(ingredients, {
+      fields: [customizationIngredientDeltas.replacesIngredientId],
+      references: [ingredients.id],
+    }),
+  })
+);
+
+export const orderItemCustomizations = pgTable(
+  "order_item_customizations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    orderItemId: uuid("order_item_id")
+      .notNull()
+      .references(() => orderItems.id, { onDelete: "cascade" }),
+    customizationOptionId: uuid("customization_option_id").references(
+      () => customizationOptions.id,
+      { onDelete: "set null" }
+    ),
+    name: text("name").notNull(), // Preserved historical option name (e.g., 'Large · 350 ml', 'Barista Oat Milk')
+    type: text("type").notNull(), // 'size' | 'addon' | 'substitution'
+    priceAdjustmentPaise: integer("price_adjustment_paise").notNull().default(0), // Preserved historical price surcharge
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("order_item_customizations_item_id_idx").on(table.orderItemId),
+    check(
+      "order_item_customizations_price_non_negative",
+      sql`${table.priceAdjustmentPaise} >= 0`
+    ),
+  ]
+);
+
+export const orderItemCustomizationsRelations = relations(
+  orderItemCustomizations,
+  ({ one }) => ({
+    orderItem: one(orderItems, {
+      fields: [orderItemCustomizations.orderItemId],
+      references: [orderItems.id],
+    }),
+    customizationOption: one(customizationOptions, {
+      fields: [orderItemCustomizations.customizationOptionId],
+      references: [customizationOptions.id],
+    }),
+  })
+);
