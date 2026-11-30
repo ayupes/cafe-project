@@ -350,42 +350,216 @@ When submitting an identical `idempotencyKey`, the existing payment record is re
 
 ---
 
-## 6. Sales Overview Analytics
+## 6. Advanced Sales & Operations Analytics
+
+All analytics endpoints support standard date range query parameters:
+- `?days=7` | `?days=30` | `?days=60` | `?days=all` (Default: `days=30`)
+- `?from=YYYY-MM-DD&to=YYYY-MM-DD` (Explicit ISO calendar dates)
+
+All monetary calculations use verified completed payments in integer **paise**. Profitability metrics dynamically factor theoretical ingredient costs from recipe mappings.
+
+---
 
 ### `GET /api/analytics/overview`
-Delivers real-time business performance metrics derived purely from verified completed payments in PostgreSQL.
+Delivers high-level KPI summary cards for manager dashboards, daily sales breakdowns, and top seller lists.
+
+**Query Parameters:** `?days=30` or `?from=2026-10-01&to=2026-11-30`
 
 **Response `200 OK`:**
 ```json
 {
   "success": true,
   "data": {
+    "period": {
+      "from": "2026-10-31",
+      "to": "2026-11-30"
+    },
     "summary": {
-      "netSalesPaise": 240000,
-      "completedPaymentCount": 8,
-      "totalOrders": 8,
-      "paidOrdersCount": 7,
-      "averageOrderValuePaise": 34286
+      "netSalesPaise": 24890000,
+      "completedPaymentCount": 591,
+      "totalOrders": 614,
+      "paidOrdersCount": 591,
+      "cancelledOrdersCount": 23,
+      "cancellationRatePct": 3.7,
+      "averageOrderValuePaise": 42115,
+      "totalIngredientCostPaise": 7367440,
+      "estimatedGrossProfitPaise": 17522560,
+      "estimatedGrossMarginPct": 70.4,
+      "averagePrepTimeMinutes": 5.0
     },
     "salesByDay": [
       {
         "date": "2026-11-30",
-        "salesPaise": 240000,
-        "paymentCount": 8
+        "salesPaise": 820000,
+        "paymentCount": 19
       }
     ],
     "bestsellingProducts": [
       {
         "productName": "Cappuccino",
-        "totalQuantitySold": 12,
-        "totalRevenuePaise": 288000
-      },
-      {
-        "productName": "Ceremonial Matcha Latte",
-        "totalQuantitySold": 5,
-        "totalRevenuePaise": 155000
+        "totalQuantitySold": 154,
+        "totalRevenuePaise": 3696000
       }
     ]
+  }
+}
+```
+
+---
+
+### `GET /api/analytics/trends`
+Provides daily time series and weekly comparative aggregation for Recharts line and bar graphs.
+
+**Query Parameters:** `?days=60`
+
+**Response `200 OK`:**
+```json
+{
+  "success": true,
+  "data": {
+    "period": {
+      "from": "2026-10-01",
+      "to": "2026-11-30"
+    },
+    "dailyTrends": [
+      {
+        "date": "2026-10-01",
+        "revenuePaise": 768000,
+        "orderCount": 18,
+        "aovPaise": 42667
+      }
+    ],
+    "weeklyTrends": [
+      {
+        "weekNumber": 40,
+        "weekStart": "2026-09-28",
+        "revenuePaise": 5420000,
+        "orderCount": 128
+      }
+    ]
+  }
+}
+```
+
+---
+
+### `GET /api/analytics/products`
+Delivers product-by-product profitability, recipe ingredient costs, gross margin percentages, and category revenue distribution.
+
+**Query Parameters:** `?days=30`
+
+**Response `200 OK`:**
+```json
+{
+  "success": true,
+  "data": {
+    "totalRevenuePaise": 24890000,
+    "productPerformance": [
+      {
+        "productId": "97e64fe2-efb4-4b47-ba21-17180556da87",
+        "productName": "Cappuccino",
+        "categoryName": "Espresso & Coffee",
+        "unitPricePaise": 24000,
+        "unitCostPaise": 5700,
+        "quantitySold": 154,
+        "revenuePaise": 3696000,
+        "totalCostPaise": 877800,
+        "grossProfitPaise": 2818200,
+        "grossMarginPct": 76.3,
+        "revenueSharePct": 14.9
+      }
+    ],
+    "categoryBreakdown": [
+      {
+        "categoryName": "Espresso & Coffee",
+        "revenuePaise": 11520000,
+        "quantitySold": 512,
+        "sharePct": 46.3
+      }
+    ]
+  }
+}
+```
+
+---
+
+### `GET /api/analytics/time`
+Delivers 24-hour load curves, peak business hours, and weekday performance patterns.
+
+**Query Parameters:** `?days=30`
+
+**Response `200 OK`:**
+```json
+{
+  "success": true,
+  "data": {
+    "hourlyDistribution": [
+      {
+        "hour": 8,
+        "displayTime": "8:00",
+        "orderCount": 68,
+        "revenuePaise": 2856000,
+        "avgOrderValuePaise": 42000
+      }
+    ],
+    "peakHours": [
+      {
+        "hour": 15,
+        "displayTime": "15:00 - 16:00",
+        "revenuePaise": 4210000,
+        "orderCount": 98
+      }
+    ],
+    "weekdayPerformance": [
+      {
+        "dayOfWeek": "Sunday",
+        "dayIndex": 0,
+        "orderCount": 112,
+        "revenuePaise": 4720000,
+        "avgOrderValuePaise": 42143
+      }
+    ]
+  }
+}
+```
+
+---
+
+### `GET /api/analytics/operations`
+Delivers operational throughput, order format breakdown (dine-in vs. takeaway), and ingredient stock health.
+
+**Query Parameters:** `?days=30`
+
+**Response `200 OK`:**
+```json
+{
+  "success": true,
+  "data": {
+    "orderTypes": [
+      {
+        "orderType": "dine_in",
+        "orderCount": 428,
+        "revenuePaise": 17920000
+      },
+      {
+        "orderType": "takeaway",
+        "orderCount": 163,
+        "revenuePaise": 6970000
+      }
+    ],
+    "ingredientHealth": [
+      {
+        "ingredientId": "3b1cbff2-d6f7-4144-8ea0-3f4066929944",
+        "name": "Specialty Espresso Blend Beans",
+        "unit": "g",
+        "currentStock": 25000,
+        "reorderThreshold": 5000,
+        "isLowStock": false,
+        "consumedQuantity": 16420,
+        "costOfGoodsConsumedPaise": 4105000
+      }
+    ],
+    "lowStockCount": 0
   }
 }
 ```

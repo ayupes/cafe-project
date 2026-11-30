@@ -11,7 +11,8 @@
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",
     "db:verify": "tsx scripts/verify-db.ts",
-    "db:seed": "tsx scripts/seed.ts"
+    "db:seed": "tsx scripts/seed.ts",
+    "db:demo": "tsx scripts/generate-demo-data.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",
