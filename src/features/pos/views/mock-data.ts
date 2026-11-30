@@ -94,12 +94,12 @@ export const INITIAL_CATEGORIES: Category[] = [
         image: "https://images.unsplash.com/photo-1534778101976-62847782c213?auto=format&fit=crop&w=800&q=80",
         sizes: [
           { label: "Standard 8oz", priceMultiplier: 1.0, isDefault: true },
-          { label: "Large 12oz", priceMultiplier: 1.25 },
+          { label: "Large 12oz", priceMultiplier: 1.0 },
         ],
         addons: [
-          { id: "add-oat", name: "Barista Oat Milk", pricePaise: 4000 },
-          { id: "add-shot", name: "Extra Espresso Shot", pricePaise: 5000 },
-          { id: "add-vanilla", name: "Madagascar Vanilla", pricePaise: 3500 },
+          { id: "add-oat", name: "Barista Oat Milk", pricePaise: 0 },
+          { id: "add-shot", name: "Extra Espresso Shot", pricePaise: 0 },
+          { id: "add-vanilla", name: "Madagascar Vanilla", pricePaise: 0 },
         ],
       },
       {
@@ -115,7 +115,7 @@ export const INITIAL_CATEGORIES: Category[] = [
           { label: "Doppio (2oz)", priceMultiplier: 1.0, isDefault: true },
         ],
         addons: [
-          { id: "add-dash-milk", name: "Dash of Warm Milk", pricePaise: 1500 },
+          { id: "add-dash-milk", name: "Dash of Warm Milk", pricePaise: 0 },
         ],
       },
       {
@@ -131,8 +131,8 @@ export const INITIAL_CATEGORIES: Category[] = [
           { label: "6oz Ceramic", priceMultiplier: 1.0, isDefault: true },
         ],
         addons: [
-          { id: "add-oat", name: "Barista Oat Milk", pricePaise: 4000 },
-          { id: "add-shot", name: "Extra Espresso Shot", pricePaise: 5000 },
+          { id: "add-oat", name: "Barista Oat Milk", pricePaise: 0 },
+          { id: "add-shot", name: "Extra Espresso Shot", pricePaise: 0 },
         ],
       },
     ],
@@ -155,11 +155,11 @@ export const INITIAL_CATEGORIES: Category[] = [
         image: "https://images.unsplash.com/photo-1517701550927-30cf4ba1dba5?auto=format&fit=crop&w=800&q=80",
         sizes: [
           { label: "Medium 12oz", priceMultiplier: 1.0, isDefault: true },
-          { label: "Large 16oz", priceMultiplier: 1.2 },
+          { label: "Large 16oz", priceMultiplier: 1.0 },
         ],
         addons: [
-          { id: "add-oat", name: "Barista Oat Milk", pricePaise: 4000 },
-          { id: "add-caramel", name: "Salted Caramel Drizzle", pricePaise: 3500 },
+          { id: "add-oat", name: "Barista Oat Milk", pricePaise: 0 },
+          { id: "add-caramel", name: "Salted Caramel Drizzle", pricePaise: 0 },
         ],
       },
       {
@@ -173,10 +173,10 @@ export const INITIAL_CATEGORIES: Category[] = [
         image: "https://images.unsplash.com/photo-1517256064527-09c73fc73e38?auto=format&fit=crop&w=800&q=80",
         sizes: [
           { label: "12oz Glass", priceMultiplier: 1.0, isDefault: true },
-          { label: "16oz Glass", priceMultiplier: 1.25 },
+          { label: "16oz Glass", priceMultiplier: 1.0 },
         ],
         addons: [
-          { id: "add-sweet-foam", name: "Vanilla Cold Foam", pricePaise: 4500 },
+          { id: "add-sweet-foam", name: "Vanilla Cold Foam", pricePaise: 0 },
         ],
       },
     ],
@@ -201,8 +201,8 @@ export const INITIAL_CATEGORIES: Category[] = [
           { label: "Standard 10oz", priceMultiplier: 1.0, isDefault: true },
         ],
         addons: [
-          { id: "add-vanilla", name: "Madagascar Vanilla", pricePaise: 3500 },
-          { id: "add-honey", name: "Raw Wildflower Honey", pricePaise: 2500 },
+          { id: "add-vanilla", name: "Madagascar Vanilla", pricePaise: 0 },
+          { id: "add-honey", name: "Raw Wildflower Honey", pricePaise: 0 },
         ],
       },
     ],

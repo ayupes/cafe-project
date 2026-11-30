@@ -11,6 +11,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { AuthBanner } from "@/components/auth-banner";
+import { KovaProvider, useKovaStore } from "@/features/pos/hooks/use-kova-store";
 
 const NAV_ITEMS = [
   {
@@ -44,6 +45,23 @@ const NAV_ITEMS = [
     icon: ReceiptText,
   },
 ];
+
+function WorkspaceInner({ children }: { children: React.ReactNode }) {
+  const { fetchOrders, fetchInventory, fetchProducts } = useKovaStore();
+
+  const handleAuthChange = () => {
+    void fetchOrders();
+    void fetchInventory();
+    void fetchProducts();
+  };
+
+  return (
+    <>
+      <AuthBanner onAuthChange={handleAuthChange} />
+      {children}
+    </>
+  );
+}
 
 export default function WorkspaceLayout({
   children,
@@ -128,7 +146,7 @@ export default function WorkspaceLayout({
               </span>
             </div>
             <p className="text-[11px] text-[#716B63] mt-1.5 leading-snug">
-              Integer paise ledger active. Supabase Realtime channel listening.
+              Integer paise ledger active. Direct PostgreSQL pooler connected.
             </p>
           </div>
 
@@ -141,8 +159,9 @@ export default function WorkspaceLayout({
 
       {/* Main Workspace Body */}
       <main className="flex-1 flex flex-col h-full overflow-hidden bg-[#F7F5F0]">
-        <AuthBanner />
-        {children}
+        <KovaProvider>
+          <WorkspaceInner>{children}</WorkspaceInner>
+        </KovaProvider>
       </main>
     </div>
   );

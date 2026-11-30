@@ -76,7 +76,12 @@ export function AuthBanner({ onAuthChange }: { onAuthChange?: () => void }) {
   };
 
   const handleLogout = async () => {
-    document.cookie = "kova-demo-token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT";
+    try {
+      await fetch("/api/auth/logout", {
+        method: "POST",
+        credentials: "include",
+      });
+    } catch {}
     setUser(null);
     onAuthChange?.();
   };
@@ -124,7 +129,7 @@ export function AuthBanner({ onAuthChange }: { onAuthChange?: () => void }) {
       <form onSubmit={handleLogin} className="flex items-center gap-2 shrink-0">
         <input
           type="text"
-          placeholder="Access code (e.g. kova2026)"
+          placeholder="Enter demo access code"
           value={accessCode}
           onChange={(e) => setAccessCode(e.target.value)}
           className="text-xs px-2.5 py-1.5 rounded-lg border border-[#E8E2D9] bg-white text-[#29241F] placeholder-[#A0988E] focus:outline-none focus:border-[#76513B] w-48 font-mono"

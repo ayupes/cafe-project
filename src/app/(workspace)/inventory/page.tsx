@@ -70,62 +70,64 @@ export default function InventoryPage() {
             </span>
           </div>
 
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="bg-[#FAF9F6] border-b border-[#E8E2D9] text-[#716B63] font-semibold uppercase tracking-wider text-[10px]">
-                <th className="p-3.5 pl-6">Ingredient</th>
-                <th className="p-3.5">Unit</th>
-                <th className="p-3.5 text-right">Current Stock</th>
-                <th className="p-3.5 text-right">Reorder Threshold</th>
-                <th className="p-3.5 text-right">Unit Cost</th>
-                <th className="p-3.5 text-center">Health Status</th>
-                <th className="p-3.5 pr-6 text-right">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#F2EEE9]">
-              {ingredients.map((ing) => {
-                const isLow = ing.currentStock <= ing.reorderThreshold;
-                return (
-                  <tr key={ing.id} className="hover:bg-[#FAF9F6] transition-colors">
-                    <td className="p-3.5 pl-6 font-semibold text-[#29241F]">
-                      {ing.name}
-                    </td>
-                    <td className="p-3.5 font-mono text-[#716B63]">{ing.unit}</td>
-                    <td className="p-3.5 text-right font-mono font-bold text-[#29241F]">
-                      {ing.currentStock.toLocaleString()}
-                    </td>
-                    <td className="p-3.5 text-right font-mono text-[#716B63]">
-                      {ing.reorderThreshold.toLocaleString()}
-                    </td>
-                    <td className="p-3.5 text-right font-mono text-[#716B63]">
-                      {formatPaise(ing.costPerUnitPaise)}
-                    </td>
-                    <td className="p-3.5 text-center">
-                      {isLow ? (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-[#A15D16]/10 text-[#A15D16] border border-[#A15D16]/30">
-                          <AlertTriangle className="w-3 h-3" />
-                          Low Stock
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-[#326B53]/10 text-[#326B53] border border-[#326B53]/30">
-                          <CheckCircle2 className="w-3 h-3" />
-                          Optimal
-                        </span>
-                      )}
-                    </td>
-                    <td className="p-3.5 pr-6 text-right">
-                      <button
-                        onClick={() => setSelectedIngredient(ing.id)}
-                        className="text-xs font-semibold text-[#76513B] hover:text-[#5E3F2D] hover:underline"
-                      >
-                        Restock
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[700px] text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-[#FAF9F6] border-b border-[#E8E2D9] text-[#716B63] font-semibold uppercase tracking-wider text-[10px]">
+                  <th className="p-3.5 pl-6">Ingredient</th>
+                  <th className="p-3.5">Unit</th>
+                  <th className="p-3.5 text-right">Current Stock</th>
+                  <th className="p-3.5 text-right">Reorder Threshold</th>
+                  <th className="p-3.5 text-right">Unit Cost</th>
+                  <th className="p-3.5 text-center">Health Status</th>
+                  <th className="p-3.5 pr-6 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#F2EEE9]">
+                {ingredients.map((ing) => {
+                  const isLow = ing.currentStock <= ing.reorderThreshold;
+                  return (
+                    <tr key={ing.id} className="hover:bg-[#FAF9F6] transition-colors">
+                      <td className="p-3.5 pl-6 font-semibold text-[#29241F]">
+                        {ing.name}
+                      </td>
+                      <td className="p-3.5 font-mono text-[#716B63]">{ing.unit}</td>
+                      <td className="p-3.5 text-right font-mono font-bold text-[#29241F]">
+                        {ing.currentStock.toLocaleString()}
+                      </td>
+                      <td className="p-3.5 text-right font-mono text-[#716B63]">
+                        {ing.reorderThreshold.toLocaleString()}
+                      </td>
+                      <td className="p-3.5 text-right font-mono text-[#716B63]">
+                        {formatPaise(ing.costPerUnitPaise)}
+                      </td>
+                      <td className="p-3.5 text-center">
+                        {isLow ? (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-[#A15D16]/10 text-[#A15D16] border border-[#A15D16]/30">
+                            <AlertTriangle className="w-3 h-3" />
+                            Low Stock
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-[#326B53]/10 text-[#326B53] border border-[#326B53]/30">
+                            <CheckCircle2 className="w-3 h-3" />
+                            Optimal
+                          </span>
+                        )}
+                      </td>
+                      <td className="p-3.5 pr-6 text-right">
+                        <button
+                          onClick={() => setSelectedIngredient(ing.id)}
+                          className="text-xs font-semibold text-[#76513B] hover:text-[#5E3F2D] hover:underline"
+                        >
+                          Restock
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
 

@@ -38,7 +38,6 @@ export default function PosPage() {
     updateCartQuantity,
     clearCart,
     cartSubtotalPaise,
-    cartTaxPaise,
     cartTotalPaise,
     submitOrder,
   } = useKovaStore();
@@ -63,7 +62,7 @@ export default function PosPage() {
   });
 
   return (
-    <div className="flex h-full w-full overflow-hidden relative">
+    <div className="flex h-full w-full overflow-x-auto relative">
       {/* Toast Notification Banner */}
       {notification && (
         <div
@@ -82,7 +81,7 @@ export default function PosPage() {
       )}
 
       {/* CENTER REGION: Product Catalog & Browsing */}
-      <section className="flex-1 flex flex-col h-full overflow-hidden border-r border-[#E8E2D9]">
+      <section className="flex-1 flex flex-col h-full overflow-hidden border-r border-[#E8E2D9] min-w-[480px]">
         {/* Top Header & Search Bar */}
         <header className="p-6 pb-4 bg-white border-b border-[#E8E2D9]">
           <div className="flex items-center justify-between gap-4">
@@ -407,9 +406,9 @@ export default function PosPage() {
               </span>
             </div>
             <div className="flex justify-between">
-              <span>GST (5% Authoritative)</span>
-              <span className="font-mono font-medium text-[#29241F]">
-                {formatPaise(cartTaxPaise)}
+              <span>Taxes & GST</span>
+              <span className="font-mono text-xs font-medium text-[#326B53]">
+                Inclusive in catalog prices
               </span>
             </div>
             <div className="flex justify-between text-sm font-bold text-[#29241F] pt-2 border-t border-[#E8E2D9]">

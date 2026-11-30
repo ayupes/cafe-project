@@ -12,19 +12,22 @@ import {
 import { useKovaStore } from "@/features/pos/hooks/use-kova-store";
 
 export default function KitchenPage() {
-  const { orders, updateOrderStatus, notification } = useKovaStore();
+  const { orders, updateOrderStatus, notification, fetchOrders } = useKovaStore();
   const [filter, setFilter] = useState<"active" | "pending" | "in_prep" | "ready" | "completed">("active");
   const [currentTime, setCurrentTime] = useState<number>(0);
 
   useEffect(() => {
+    void fetchOrders();
     // Schedule initial and recurring tick asynchronously
     const t = setTimeout(() => setCurrentTime(Date.now()), 0);
-    const interval = setInterval(() => setCurrentTime(Date.now()), 30000);
+    const tickInterval = setInterval(() => setCurrentTime(Date.now()), 30000);
+    const pollInterval = setInterval(() => void fetchOrders(), 10000);
     return () => {
       clearTimeout(t);
-      clearInterval(interval);
+      clearInterval(tickInterval);
+      clearInterval(pollInterval);
     };
-  }, []);
+  }, [fetchOrders]);
 
   // Filter orders based on status
   const displayedOrders = orders.filter((order) => {

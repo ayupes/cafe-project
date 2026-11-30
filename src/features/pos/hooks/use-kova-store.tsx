@@ -1,14 +1,12 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
 import {
   Category,
   Product,
   Order,
   Ingredient,
   INITIAL_CATEGORIES,
-  INITIAL_ORDERS,
-  INITIAL_INGREDIENTS,
 } from "../views/mock-data";
 
 export interface CartItem {
@@ -40,15 +38,53 @@ interface RawBackendCategory {
   products: RawBackendProduct[];
 }
 
-const STORAGE_KEYS = {
-  ORDERS: "kova_orders_v1",
-  INGREDIENTS: "kova_ingredients_v1",
-};
+export interface KovaStoreContextValue {
+  categories: Category[];
+  orders: Order[];
+  ingredients: Ingredient[];
+  cart: CartItem[];
+  orderType: "dine_in" | "takeaway" | "delivery";
+  setOrderType: (t: "dine_in" | "takeaway" | "delivery") => void;
+  tableNumber: string;
+  setTableNumber: (s: string) => void;
+  customerName: string;
+  setCustomerName: (s: string) => void;
+  orderNotes: string;
+  setOrderNotes: (s: string) => void;
+  isSubmitting: boolean;
+  isLiveBackendConnected: boolean;
+  notification: { message: string; type: "success" | "error" | "info" } | null;
+  addToCart: (
+    product: Product,
+    quantity?: number,
+    selectedSize?: string,
+    selectedAddons?: string[],
+    customNotes?: string
+  ) => void;
+  updateCartQuantity: (index: number, quantity: number) => void;
+  clearCart: () => void;
+  cartSubtotalPaise: number;
+  cartTaxPaise: number;
+  cartTotalPaise: number;
+  submitOrder: (paymentMethod?: "cash" | "card" | "upi") => Promise<Order | null>;
+  updateOrderStatus: (
+    orderId: string,
+    nextStatus: "pending" | "in_prep" | "ready" | "completed" | "cancelled",
+    reason?: string
+  ) => Promise<boolean>;
+  restockItem: (ingredientId: string, quantity: number, reason: string) => Promise<boolean>;
+  showNotification: (message: string, type?: "success" | "error" | "info") => void;
+  fetchOrders: () => Promise<void>;
+  fetchInventory: () => Promise<void>;
+  fetchProducts: () => Promise<void>;
+}
 
-export function useKovaStore() {
+const KovaContext = createContext<KovaStoreContextValue | null>(null);
+
+export function KovaProvider({ children }: { children: React.ReactNode }) {
   const [categories, setCategories] = useState<Category[]>(INITIAL_CATEGORIES);
-  const [orders, setOrders] = useState<Order[]>(INITIAL_ORDERS);
-  const [ingredients, setIngredients] = useState<Ingredient[]>(INITIAL_INGREDIENTS);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [ingredients, setIngredients] = useState<Ingredient[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [orderType, setOrderType] = useState<"dine_in" | "takeaway" | "delivery">("dine_in");
   const [tableNumber, setTableNumber] = useState<string>("T-01");
@@ -67,7 +103,7 @@ export function useKovaStore() {
     }, 4000);
   }, []);
 
-  // Fetch live products & categories from backend
+  // Fetch live products & categories from authoritative backend
   const fetchProducts = useCallback(async () => {
     try {
       const res = await fetch("/api/products", { credentials: "include" });
@@ -91,7 +127,7 @@ export function useKovaStore() {
                 name: prod.name,
                 slug: prod.slug,
                 description: prod.description || fallbackProd?.description || "",
-                pricePaise: prod.pricePaise,
+                pricePaise: prod.pricePaise, // Authoritative price from DB
                 isAvailable: prod.isAvailable,
                 image: fallbackProd?.image || "https://images.unsplash.com/photo-1510591509098-f4fdc6d0ff04?auto=format&fit=crop&w=800&q=80",
                 sizes: fallbackProd?.sizes,
@@ -103,57 +139,38 @@ export function useKovaStore() {
         }
       }
     } catch {
-      // Backend not yet reached or no DB configured; fallback gracefully
+      // Backend unreachable or offline
     }
   }, []);
 
-  // Fetch live orders
+  // Fetch live orders from authoritative backend
   const fetchOrders = useCallback(async () => {
     try {
       const res = await fetch("/api/orders", { credentials: "include" });
       if (res.ok) {
         const json = await res.json();
-        if (json.success && Array.isArray(json.data) && json.data.length > 0) {
+        if (json.success && Array.isArray(json.data)) {
           setIsLiveBackendConnected(true);
           setOrders(json.data);
           return;
         }
       }
     } catch {}
-
-    // Local fallback from storage
-    if (typeof window !== "undefined") {
-      const saved = localStorage.getItem(STORAGE_KEYS.ORDERS);
-      if (saved) {
-        try {
-          setOrders(JSON.parse(saved));
-        } catch {}
-      }
-    }
   }, []);
 
-  // Fetch live inventory
+  // Fetch live inventory from authoritative backend
   const fetchInventory = useCallback(async () => {
     try {
       const res = await fetch("/api/inventory", { credentials: "include" });
       if (res.ok) {
         const json = await res.json();
-        if (json.success && Array.isArray(json.data) && json.data.length > 0) {
+        if (json.success && Array.isArray(json.data)) {
           setIsLiveBackendConnected(true);
           setIngredients(json.data);
           return;
         }
       }
     } catch {}
-
-    if (typeof window !== "undefined") {
-      const saved = localStorage.getItem(STORAGE_KEYS.INGREDIENTS);
-      if (saved) {
-        try {
-          setIngredients(JSON.parse(saved));
-        } catch {}
-      }
-    }
   }, []);
 
   useEffect(() => {
@@ -165,34 +182,11 @@ export function useKovaStore() {
     }
   }, [fetchProducts, fetchOrders, fetchInventory]);
 
-  // Save to localStorage when state changes
-  useEffect(() => {
-    if (typeof window !== "undefined" && orders.length > 0) {
-      localStorage.setItem(STORAGE_KEYS.ORDERS, JSON.stringify(orders));
-    }
-  }, [orders]);
-
-  useEffect(() => {
-    if (typeof window !== "undefined" && ingredients.length > 0) {
-      localStorage.setItem(STORAGE_KEYS.INGREDIENTS, JSON.stringify(ingredients));
-    }
-  }, [ingredients]);
-
-  // Cart actions
+  // Cart actions: Authoritative base pricing (no client-side price multipliers)
   const addToCart = useCallback(
     (product: Product, quantity = 1, selectedSize?: string, selectedAddons?: string[], customNotes?: string) => {
-      let unitPrice = product.pricePaise;
-      if (selectedSize && product.sizes) {
-        const sizeObj = product.sizes.find((s) => s.label === selectedSize);
-        if (sizeObj) unitPrice = Math.round(unitPrice * sizeObj.priceMultiplier);
-      }
-      if (selectedAddons && product.addons) {
-        const addonsCost = selectedAddons.reduce((sum, addonId) => {
-          const addon = product.addons?.find((a) => a.id === addonId);
-          return sum + (addon ? addon.pricePaise : 0);
-        }, 0);
-        unitPrice += addonsCost;
-      }
+      // Authoritative unit price is strictly the database product price
+      const unitPrice = product.pricePaise;
 
       setCart((prev) => {
         const existingIdx = prev.findIndex(
@@ -253,12 +247,12 @@ export function useKovaStore() {
     setCart([]);
   }, []);
 
-  // Cart calculations in integer paise
+  // Cart calculations: Menu catalog prices are tax-inclusive (taxPaise = 0 per backend contract)
   const cartSubtotalPaise = cart.reduce((sum, item) => sum + item.subtotalPaise, 0);
-  const cartTaxPaise = Math.round(cartSubtotalPaise * 0.05); // 5% GST standard
-  const cartTotalPaise = cartSubtotalPaise + cartTaxPaise;
+  const cartTaxPaise = 0; // Tax is inclusive in menu price
+  const cartTotalPaise = cartSubtotalPaise;
 
-  // Submit Order to backend (or fallback store)
+  // Submit Order to backend (no fake fallback simulation)
   const submitOrder = useCallback(
     async (paymentMethod: "cash" | "card" | "upi" = "upi") => {
       if (cart.length === 0) {
@@ -286,7 +280,6 @@ export function useKovaStore() {
       };
 
       try {
-        // Attempt POST to live backend endpoint
         const res = await fetch("/api/orders", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -316,70 +309,33 @@ export function useKovaStore() {
               if (payRes.ok) {
                 created.paymentStatus = "paid";
               }
-            } catch {}
+            } catch {
+              // Payment record error logged
+            }
 
-            setOrders((prev) => [created, ...prev]);
             clearCart();
             showNotification(`Order #${created.orderNumber} placed successfully!`, "success");
             setIsSubmitting(false);
+            void fetchOrders();
+            void fetchInventory();
             return created;
           }
         }
+
+        const errorJson = await res.json().catch(() => null);
+        showNotification(errorJson?.error?.message || "Failed to create order on server", "error");
+        setIsSubmitting(false);
+        return null;
       } catch {
-        // Fallback to local store if live backend is unreachable
+        showNotification("Network error submitting order to server", "error");
+        setIsSubmitting(false);
+        return null;
       }
-
-      // Local order generation matching exact backend schema
-      const localOrderId = `ord-loc-${Date.now()}`;
-      const orderNum = `ORD-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${Math.floor(1000 + Math.random() * 9000)}`;
-
-      const newOrder: Order = {
-        id: localOrderId,
-        orderNumber: orderNum,
-        orderType,
-        tableNumber: orderType === "dine_in" ? tableNumber : undefined,
-        customerName: customerName.trim() || "Guest",
-        status: "pending",
-        paymentStatus: "paid",
-        subtotalPaise: cartSubtotalPaise,
-        discountPaise: 0,
-        taxPaise: cartTaxPaise,
-        totalPaise: cartTotalPaise,
-        notes: orderNotes.trim() || undefined,
-        createdAt: new Date().toISOString(),
-        items: cart.map((item, idx) => ({
-          id: `item-${Date.now()}-${idx}`,
-          orderId: localOrderId,
-          productId: item.product.id,
-          productName: item.product.name,
-          unitPricePaise: item.unitPricePaise,
-          quantity: item.quantity,
-          subtotalPaise: item.subtotalPaise,
-          notes: item.notes,
-        })),
-        payments: [
-          {
-            id: `pay-${Date.now()}`,
-            orderId: localOrderId,
-            amountPaise: cartTotalPaise,
-            paymentMethod,
-            status: "completed",
-            transactionReference: `${paymentMethod.toUpperCase()}-${Math.floor(100000 + Math.random() * 900000)}`,
-            createdAt: new Date().toISOString(),
-          },
-        ],
-      };
-
-      setOrders((prev) => [newOrder, ...prev]);
-      clearCart();
-      showNotification(`Order #${newOrder.orderNumber} confirmed & sent to kitchen!`, "success");
-      setIsSubmitting(false);
-      return newOrder;
     },
-    [cart, orderType, tableNumber, customerName, orderNotes, cartSubtotalPaise, cartTaxPaise, cartTotalPaise, clearCart, showNotification]
+    [cart, orderType, tableNumber, customerName, orderNotes, clearCart, showNotification, fetchOrders, fetchInventory]
   );
 
-  // Update order status (KDS flow)
+  // Update order status (KDS flow - authoritative server mutation)
   const updateOrderStatus = useCallback(
     async (orderId: string, nextStatus: "pending" | "in_prep" | "ready" | "completed" | "cancelled", reason?: string) => {
       try {
@@ -397,52 +353,28 @@ export function useKovaStore() {
               prev.map((ord) => (ord.id === orderId ? { ...ord, status: nextStatus, prepStartedAt: json.data?.prepStartedAt || ord.prepStartedAt } : ord))
             );
             showNotification(`Order status updated to ${nextStatus.replace("_", " ").toUpperCase()}`, "success");
+            void fetchOrders();
             void fetchInventory();
             return true;
           }
-        } else {
-          const errorJson = await res.json().catch(() => null);
-          if (errorJson?.error?.code === "INSUFFICIENT_STOCK") {
-            showNotification(`Stock alert: ${errorJson.error.message}`, "error");
-            return false;
-          }
         }
-      } catch {}
 
-      // Fallback local update
-      setOrders((prev) =>
-        prev.map((ord) => {
-          if (ord.id === orderId) {
-            return {
-              ...ord,
-              status: nextStatus,
-              prepStartedAt: nextStatus === "in_prep" && !ord.prepStartedAt ? new Date().toISOString() : ord.prepStartedAt,
-              completedAt: nextStatus === "completed" ? new Date().toISOString() : ord.completedAt,
-              cancelledAt: nextStatus === "cancelled" ? new Date().toISOString() : ord.cancelledAt,
-            };
-          }
-          return ord;
-        })
-      );
-
-      // Simulate ingredient deduction when starting prep in local mode
-      if (nextStatus === "in_prep") {
-        setIngredients((prev) =>
-          prev.map((ing) => {
-            if (ing.name.includes("Beans")) return { ...ing, currentStock: Math.max(0, ing.currentStock - 36) };
-            if (ing.name.includes("Milk")) return { ...ing, currentStock: Math.max(0, ing.currentStock - 300) };
-            return ing;
-          })
-        );
+        const errorJson = await res.json().catch(() => null);
+        if (errorJson?.error?.code === "INSUFFICIENT_STOCK") {
+          showNotification(`Stock alert: ${errorJson.error.message}`, "error");
+          return false;
+        }
+        showNotification(errorJson?.error?.message || `Failed to update status to ${nextStatus}`, "error");
+        return false;
+      } catch {
+        showNotification("Network error updating order status", "error");
+        return false;
       }
-
-      showNotification(`Order status updated to ${nextStatus.replace("_", " ").toUpperCase()}`, "success");
-      return true;
     },
-    [showNotification, fetchInventory]
+    [showNotification, fetchOrders, fetchInventory]
   );
 
-  // Restock inventory
+  // Restock inventory (authoritative server mutation)
   const restockItem = useCallback(
     async (ingredientId: string, quantity: number, reason: string) => {
       try {
@@ -460,19 +392,18 @@ export function useKovaStore() {
             return true;
           }
         }
-      } catch {}
-
-      // Local fallback
-      setIngredients((prev) =>
-        prev.map((ing) => (ing.id === ingredientId ? { ...ing, currentStock: ing.currentStock + quantity } : ing))
-      );
-      showNotification(`Restocked item (+${quantity})`, "success");
-      return true;
+        const errorJson = await res.json().catch(() => null);
+        showNotification(errorJson?.error?.message || "Restock failed on server", "error");
+        return false;
+      } catch {
+        showNotification("Network error processing restock", "error");
+        return false;
+      }
     },
     [showNotification, fetchInventory]
   );
 
-  return {
+  const value: KovaStoreContextValue = {
     categories,
     orders,
     ingredients,
@@ -498,5 +429,18 @@ export function useKovaStore() {
     updateOrderStatus,
     restockItem,
     showNotification,
+    fetchOrders,
+    fetchInventory,
+    fetchProducts,
   };
+
+  return <KovaContext.Provider value={value}>{children}</KovaContext.Provider>;
+}
+
+export function useKovaStore() {
+  const context = useContext(KovaContext);
+  if (!context) {
+    throw new Error("useKovaStore must be used within a KovaProvider");
+  }
+  return context;
 }

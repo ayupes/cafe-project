@@ -44,19 +44,8 @@ function ProductModalContent({
     );
   };
 
-  let currentUnitPricePaise = product.pricePaise;
-  if (selectedSize && product.sizes) {
-    const sizeObj = product.sizes.find((s) => s.label === selectedSize);
-    if (sizeObj) currentUnitPricePaise = Math.round(currentUnitPricePaise * sizeObj.priceMultiplier);
-  }
-  if (selectedAddons.length > 0 && product.addons) {
-    const addonsCost = selectedAddons.reduce((sum, addonId) => {
-      const addon = product.addons?.find((a) => a.id === addonId);
-      return sum + (addon ? addon.pricePaise : 0);
-    }, 0);
-    currentUnitPricePaise += addonsCost;
-  }
-
+  // Authoritative base product price (no unverified client multipliers or surcharges)
+  const currentUnitPricePaise = product.pricePaise;
   const currentTotalPaise = currentUnitPricePaise * quantity;
 
   const handleAdd = () => {
@@ -161,8 +150,8 @@ function ProductModalContent({
                             </div>
                             <span>{addon.name}</span>
                           </div>
-                          <span className="font-semibold text-[#29241F]">
-                            +{formatPaise(addon.pricePaise)}
+                          <span className="text-[10px] font-medium text-[#716B63] bg-[#F7F5F0] px-2 py-0.5 rounded border border-[#E8E2D9]">
+                            Prep Option
                           </span>
                         </label>
                       );

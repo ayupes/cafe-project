@@ -142,17 +142,23 @@ export async function getOrders(statusFilter?: string) {
     return [];
   }
 
-  // Fetch items for these orders
+  // Fetch items and payments for these orders
   const orderIds = orderList.map((o) => o.id);
   const allItems = await db
     .select()
     .from(orderItems)
     .where(inArray(orderItems.orderId, orderIds));
 
-  // Map items to orders
+  const allPayments = await db
+    .select()
+    .from(payments)
+    .where(inArray(payments.orderId, orderIds));
+
+  // Map items and payments to orders
   return orderList.map((order) => ({
     ...order,
     items: allItems.filter((item) => item.orderId === order.id),
+    payments: allPayments.filter((p) => p.orderId === order.id),
   }));
 }
 

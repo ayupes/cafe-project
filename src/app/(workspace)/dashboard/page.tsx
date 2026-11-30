@@ -11,84 +11,163 @@ import {
   AlertTriangle,
   RefreshCw,
   CheckCircle2,
+  Loader2,
+  AlertCircle,
 } from "lucide-react";
 import { useKovaStore } from "@/features/pos/hooks/use-kova-store";
 import { formatPaise } from "@/lib/currency";
 
 interface AnalyticsSummary {
-  netSalesPaise?: number;
-  completedPaymentCount?: number;
-  totalOrders?: number;
-  paidOrdersCount?: number;
-  averageOrderValuePaise?: number;
+  netSalesPaise: number;
+  completedPaymentCount: number;
+  totalOrders: number;
+  paidOrdersCount: number;
+  cancelledOrdersCount: number;
+  cancellationRatePct: number;
+  averageOrderValuePaise: number;
+  totalIngredientCostPaise: number;
+  estimatedGrossProfitPaise: number;
+  estimatedGrossMarginPct: number;
+  averagePrepTimeMinutes: number;
+}
+
+interface SalesOverviewData {
+  period: { from: string; to: string };
+  summary: AnalyticsSummary;
+  salesByDay: Array<{
+    date: string;
+    salesPaise?: number;
+    netSalesPaise?: number;
+    paymentCount?: number;
+    orderCount?: number;
+  }>;
+  bestsellingProducts: Array<{
+    productId?: string;
+    productName: string;
+    quantitySold?: number;
+    totalQuantitySold?: number;
+    revenuePaise?: number;
+    totalRevenuePaise?: number;
+    estimatedProfitPaise?: number;
+  }>;
+}
+
+interface HourlyItem {
+  hour: number;
+  displayTime: string;
+  orderCount: number;
+  revenuePaise: number;
+  avgOrderValuePaise: number;
+}
+
+interface PeakHour {
+  hour: number;
+  displayTime: string;
+  revenuePaise: number;
+  orderCount: number;
+}
+
+interface TimeAnalyticsData {
+  hourlyDistribution: HourlyItem[];
+  peakHours: PeakHour[];
+  weekdayPerformance: Array<{
+    dayOfWeek: string;
+    dayIndex: number;
+    orderCount: number;
+    revenuePaise: number;
+    avgOrderValuePaise: number;
+  }>;
 }
 
 export default function DashboardPage() {
-  const { orders, ingredients } = useKovaStore();
-  const [, setAnalyticsSummary] = useState<AnalyticsSummary | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
-  const [timeRange, setTimeRange] = useState<"today" | "week" | "month">("today");
+  const { ingredients } = useKovaStore();
+  const [overview, setOverview] = useState<SalesOverviewData | null>(null);
+  const [timeAnalytics, setTimeAnalytics] = useState<TimeAnalyticsData | null>(null);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [timeRange, setTimeRange] = useState<"today" | "week" | "month" | "all">("month");
   const isFetchedRef = useRef(false);
 
-  // Attempt to fetch live analytics from backend
-  const fetchLiveAnalytics = useCallback(async () => {
+  const fetchLiveAnalytics = useCallback(async (range = timeRange) => {
     setIsLoading(true);
+    setErrorMsg(null);
     try {
-      const days = timeRange === "today" ? "1" : timeRange === "week" ? "7" : "30";
-      const res = await fetch(`/api/analytics/overview?days=${days}`, { credentials: "include" });
-      if (res.ok) {
-        const json = await res.json();
-        if (json.success && json.data) {
-          setAnalyticsSummary(json.data.summary);
-          setIsLoading(false);
-          return;
-        }
-      }
-    } catch {}
+      const days = range === "today" ? "1" : range === "week" ? "7" : range === "month" ? "30" : "60";
+      const [overviewRes, timeRes] = await Promise.all([
+        fetch(`/api/analytics/overview?days=${days}`, { credentials: "include" }),
+        fetch(`/api/analytics/time?days=${days}`, { credentials: "include" }),
+      ]);
 
-    setIsLoading(false);
+      if (overviewRes.ok && timeRes.ok) {
+        const [overviewJson, timeJson] = await Promise.all([
+          overviewRes.json(),
+          timeRes.json(),
+        ]);
+
+        if (overviewJson.success && overviewJson.data) {
+          setOverview(overviewJson.data);
+        }
+        if (timeJson.success && timeJson.data) {
+          setTimeAnalytics(timeJson.data);
+        }
+        setIsLoading(false);
+        return;
+      }
+
+      const err = await overviewRes.json().catch(() => null);
+      setErrorMsg(err?.error?.message || "Failed to load live analytics data");
+    } catch {
+      setErrorMsg("Network error connecting to analytics API");
+    } finally {
+      setIsLoading(false);
+    }
   }, [timeRange]);
 
   useEffect(() => {
     if (!isFetchedRef.current) {
       isFetchedRef.current = true;
-      void fetchLiveAnalytics();
+      void fetchLiveAnalytics("month");
     }
   }, [fetchLiveAnalytics]);
 
-  // Compute live metrics from current orders ledger
-  const completedOrders = orders.filter((o) => o.status === "completed" || o.paymentStatus === "paid");
-  const totalNetSalesPaise = completedOrders.reduce((sum, o) => sum + (o.totalPaise || 0), 0);
-  const orderCount = completedOrders.length;
-  const aovPaise = orderCount > 0 ? Math.round(totalNetSalesPaise / orderCount) : 0;
+  const handleTimeRangeChange = (range: "today" | "week" | "month" | "all") => {
+    setTimeRange(range);
+    void fetchLiveAnalytics(range);
+  };
 
   // Inventory alert count
   const lowStockIngredients = ingredients.filter(
     (ing) => ing.currentStock <= ing.reorderThreshold
   );
 
-  // Hourly / daily trend data points
-  const hourlyData = [
-    { hour: "08:00", sales: 18000, orders: 1 },
-    { hour: "09:00", sales: 42000, orders: 2 },
-    { hour: "10:00", sales: 86000, orders: 4 },
-    { hour: "11:00", sales: 124000, orders: 5 },
-    { hour: "12:00", sales: 195000, orders: 7 },
-    { hour: "13:00", sales: 145000, orders: 6 },
-    { hour: "14:00", sales: 98000, orders: 4 },
-    { hour: "15:00", sales: totalNetSalesPaise > 0 ? totalNetSalesPaise : 65000, orders: orderCount > 0 ? orderCount : 3 },
-  ];
+  // Distribution chart data derived from verified PostgreSQL records
+  const isDailyView = timeRange !== "today" && (overview?.salesByDay?.length ?? 0) > 0;
 
-  const maxSales = Math.max(...hourlyData.map((d) => d.sales), 200000);
+  const chartData = isDailyView
+    ? (overview?.salesByDay || []).map((d) => ({
+        label: d.date.slice(5), // MM-DD
+        sales: d.salesPaise ?? d.netSalesPaise ?? 0,
+        orders: d.paymentCount ?? d.orderCount ?? 0,
+      }))
+    : (timeAnalytics?.hourlyDistribution || [])
+        .filter((h) => h.hour >= 7 && h.hour <= 20)
+        .map((h) => ({
+          label: `${h.hour}:00`,
+          sales: h.revenuePaise,
+          orders: h.orderCount,
+        }));
 
-  // Top products
-  const topProducts = [
-    { name: "Cappuccino", count: 18, revenuePaise: 432000, share: 32 },
-    { name: "Ceremonial Matcha Latte", count: 12, revenuePaise: 372000, share: 26 },
-    { name: "Iced Vanilla Bean Latte", count: 9, revenuePaise: 261000, share: 19 },
-    { name: "Pain au Chocolat", count: 8, revenuePaise: 184000, share: 13 },
-    { name: "Single Origin Cold Brew", count: 5, revenuePaise: 110000, share: 10 },
-  ];
+  const maxSales = Math.max(...chartData.map((d) => d.sales), 1000);
+
+  // Bestselling products from authoritative overview
+  const bestselling = overview?.bestsellingProducts || [];
+  const maxProductRevenue = Math.max(
+    ...bestselling.map((p) => p.totalRevenuePaise ?? p.revenuePaise ?? 0),
+    1
+  );
+
+  // Peak period display string
+  const primaryPeak = timeAnalytics?.peakHours?.[0];
 
   return (
     <div className="flex-1 flex flex-col h-full overflow-y-auto bg-[#F7F5F0]">
@@ -104,7 +183,7 @@ export default function DashboardPage() {
             </span>
           </div>
           <p className="text-xs text-[#716B63] mt-0.5">
-            Verified financial metrics and real-time operational load
+            Verified financial metrics and operational analytics from PostgreSQL
           </p>
         </div>
 
@@ -112,7 +191,7 @@ export default function DashboardPage() {
         <div className="flex items-center gap-2">
           <div className="flex items-center gap-1 bg-[#F7F5F0] p-1 rounded-xl border border-[#E8E2D9]">
             <button
-              onClick={() => setTimeRange("today")}
+              onClick={() => handleTimeRangeChange("today")}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
                 timeRange === "today" ? "bg-white text-[#29241F] shadow-xs" : "text-[#716B63] hover:text-[#29241F]"
               }`}
@@ -120,19 +199,36 @@ export default function DashboardPage() {
               Today
             </button>
             <button
-              onClick={() => setTimeRange("week")}
+              onClick={() => handleTimeRangeChange("week")}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
                 timeRange === "week" ? "bg-white text-[#29241F] shadow-xs" : "text-[#716B63] hover:text-[#29241F]"
               }`}
             >
               Past 7 Days
             </button>
+            <button
+              onClick={() => handleTimeRangeChange("month")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                timeRange === "month" ? "bg-white text-[#29241F] shadow-xs" : "text-[#716B63] hover:text-[#29241F]"
+              }`}
+            >
+              Past 30 Days
+            </button>
+            <button
+              onClick={() => handleTimeRangeChange("all")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                timeRange === "all" ? "bg-white text-[#29241F] shadow-xs" : "text-[#716B63] hover:text-[#29241F]"
+              }`}
+            >
+              60 Days (Full)
+            </button>
           </div>
 
           <button
-            onClick={() => void fetchLiveAnalytics()}
-            className="p-2 rounded-xl bg-white border border-[#E8E2D9] text-[#716B63] hover:text-[#29241F] hover:bg-[#F7F5F0] transition-colors"
-            title="Refresh Data"
+            onClick={() => void fetchLiveAnalytics(timeRange)}
+            disabled={isLoading}
+            className="p-2 rounded-xl bg-white border border-[#E8E2D9] text-[#716B63] hover:text-[#29241F] hover:bg-[#F7F5F0] transition-colors disabled:opacity-50"
+            title="Refresh Analytics"
           >
             <RefreshCw className={`w-4 h-4 ${isLoading ? "animate-spin text-[#76513B]" : ""}`} />
           </button>
@@ -141,10 +237,17 @@ export default function DashboardPage() {
 
       {/* Main Analytical Content */}
       <div className="p-6 space-y-6">
+        {errorMsg && (
+          <div className="p-4 rounded-xl bg-[#B3423E]/10 border border-[#B3423E]/30 text-xs text-[#B3423E] flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{errorMsg}</span>
+          </div>
+        )}
+
         {/* Verification Status Notice */}
-        <div className="p-3.5 rounded-2xl bg-white border border-[#E8E2D9] flex items-center justify-between shadow-xs">
+        <div className="p-3.5 rounded-2xl bg-white border border-[#E8E2D9] flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-xs">
           <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-xl bg-[#326B53]/10 text-[#326B53] flex items-center justify-center">
+            <div className="w-8 h-8 rounded-xl bg-[#326B53]/10 text-[#326B53] flex items-center justify-center shrink-0">
               <CheckCircle2 className="w-4 h-4" />
             </div>
             <div>
@@ -152,11 +255,11 @@ export default function DashboardPage() {
                 Verified PostgreSQL Sales Aggregation Active
               </p>
               <p className="text-[11px] text-[#716B63]">
-                Monetary records computed strictly in integer paise. Zero floating-point rounding errors.
+                Monetary records computed strictly in integer paise. Historical dataset contains 60 days of realistic simulated café operations.
               </p>
             </div>
           </div>
-          <span className="text-[11px] font-mono text-[#716B63] bg-[#F7F5F0] px-2.5 py-1 rounded-lg border border-[#E8E2D9]">
+          <span className="text-[11px] font-mono text-[#716B63] bg-[#F7F5F0] px-2.5 py-1 rounded-lg border border-[#E8E2D9] self-start sm:self-auto">
             1 INR = 100 paise
           </span>
         </div>
@@ -169,25 +272,32 @@ export default function DashboardPage() {
               <DollarSign className="w-4 h-4 text-[#76513B]" />
             </div>
             <div className="font-serif text-2xl font-normal text-[#29241F]">
-              {formatPaise(totalNetSalesPaise > 0 ? totalNetSalesPaise : 240000)}
+              {isLoading && !overview ? (
+                <span className="text-sm font-sans text-[#716B63]">Loading...</span>
+              ) : (
+                formatPaise(overview?.summary?.netSalesPaise ?? 0)
+              )}
             </div>
             <div className="flex items-center gap-1 text-[11px] text-[#326B53] font-medium mt-2">
               <TrendingUp className="w-3.5 h-3.5" />
-              <span>+18.4% vs yesterday</span>
+              <span>{overview?.summary?.completedPaymentCount?.toLocaleString() ?? 0} settled payments</span>
             </div>
           </div>
 
           <div className="bg-white rounded-2xl border border-[#E8E2D9] p-5 shadow-xs">
             <div className="flex items-center justify-between text-[#716B63] mb-2">
-              <span className="text-xs font-semibold uppercase tracking-wider">Completed Orders</span>
+              <span className="text-xs font-semibold uppercase tracking-wider">Paid Orders</span>
               <ShoppingBag className="w-4 h-4 text-[#A15D16]" />
             </div>
             <div className="font-serif text-2xl font-normal text-[#29241F]">
-              {orderCount > 0 ? orderCount : 14}
+              {isLoading && !overview ? (
+                <span className="text-sm font-sans text-[#716B63]">Loading...</span>
+              ) : (
+                overview?.summary?.paidOrdersCount?.toLocaleString() ?? 0
+              )}
             </div>
-            <div className="flex items-center gap-1 text-[11px] text-[#326B53] font-medium mt-2">
-              <TrendingUp className="w-3.5 h-3.5" />
-              <span>100% fulfillment rate</span>
+            <div className="text-[11px] text-[#716B63] mt-2">
+              {overview ? `${overview.summary.totalOrders} total (${overview.summary.cancellationRatePct}% cancelled)` : "Fulfillment tracking"}
             </div>
           </div>
 
@@ -197,10 +307,14 @@ export default function DashboardPage() {
               <CreditCard className="w-4 h-4 text-[#76513B]" />
             </div>
             <div className="font-serif text-2xl font-normal text-[#29241F]">
-              {formatPaise(aovPaise > 0 ? aovPaise : 34200)}
+              {isLoading && !overview ? (
+                <span className="text-sm font-sans text-[#716B63]">Loading...</span>
+              ) : (
+                formatPaise(overview?.summary?.averageOrderValuePaise ?? 0)
+              )}
             </div>
-            <div className="text-[11px] text-[#716B63] mt-2">
-              Target: ₹320.00 / order
+            <div className="text-[11px] text-[#326B53] mt-2 font-medium">
+              Gross Margin: {overview?.summary?.estimatedGrossMarginPct ?? 0}%
             </div>
           </div>
 
@@ -210,7 +324,13 @@ export default function DashboardPage() {
               <Clock className="w-4 h-4 text-[#326B53]" />
             </div>
             <div className="font-serif text-2xl font-normal text-[#29241F]">
-              4m 12s
+              {isLoading && !overview ? (
+                <span className="text-sm font-sans text-[#716B63]">Loading...</span>
+              ) : overview?.summary?.averagePrepTimeMinutes ? (
+                `${overview.summary.averagePrepTimeMinutes} min`
+              ) : (
+                "N/A"
+              )}
             </div>
             <div className="text-[11px] text-[#326B53] font-medium mt-2">
               Optimal (under 6m threshold)
@@ -218,53 +338,69 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        {/* Visual Analytics Grid: Hourly Sales Curve & Top Products */}
+        {/* Visual Analytics Grid: Revenue Distribution Curve & Top Products */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Main Chart: Revenue Distribution */}
           <div className="lg:col-span-2 bg-white rounded-2xl border border-[#E8E2D9] p-6 shadow-xs flex flex-col justify-between">
             <div className="flex items-center justify-between mb-4">
               <div>
                 <h3 className="font-serif text-lg text-[#29241F]">
-                  Hourly Revenue Distribution
+                  {isDailyView ? "Daily Sales Revenue Trend" : "Hourly Revenue Distribution"}
                 </h3>
                 <p className="text-xs text-[#716B63]">
-                  Peak volume recorded between 11:00 AM – 1:00 PM
+                  {isDailyView
+                    ? `Chronological time series (${overview?.period?.from} to ${overview?.period?.to})`
+                    : "Hourly customer arrival curve across operating hours"}
                 </p>
               </div>
-              <span className="text-xs font-semibold text-[#76513B] bg-[#76513B]/10 px-2.5 py-1 rounded-lg">
-                Today&apos;s Peak: 12:00 PM
-              </span>
+              {primaryPeak && (
+                <span className="text-xs font-semibold text-[#76513B] bg-[#76513B]/10 px-2.5 py-1 rounded-lg">
+                  Peak: {primaryPeak.displayTime}
+                </span>
+              )}
             </div>
 
-            {/* Custom SVG Data Visualization (Zero-delay, zero-error) */}
+            {/* Custom Dynamic SVG / Flex Data Visualization */}
             <div className="mt-4 pt-4 border-t border-[#F2EEE9]">
-              <div className="h-52 w-full flex items-end gap-3 pt-6 pb-2">
-                {hourlyData.map((d, idx) => {
-                  const heightPercent = Math.max(12, Math.round((d.sales / maxSales) * 100));
-                  return (
-                    <div
-                      key={d.hour}
-                      className="flex-1 flex flex-col items-center gap-2 group h-full justify-end"
-                    >
-                      {/* Tooltip on Hover */}
-                      <div className="opacity-0 group-hover:opacity-100 transition-opacity text-[10px] font-mono bg-[#29241F] text-white px-2 py-1 rounded shadow-md whitespace-nowrap mb-1">
-                        {formatPaise(d.sales)} ({d.orders} orders)
-                      </div>
+              {isLoading && chartData.length === 0 ? (
+                <div className="h-52 flex items-center justify-center text-xs text-[#716B63] gap-2">
+                  <Loader2 className="w-5 h-5 animate-spin text-[#76513B]" />
+                  <span>Loading distribution curve...</span>
+                </div>
+              ) : chartData.length === 0 ? (
+                <div className="h-52 flex items-center justify-center text-xs text-[#716B63]">
+                  No sales recorded in selected window.
+                </div>
+              ) : (
+                <div className="h-52 w-full flex items-end gap-2 pt-6 pb-2 overflow-x-auto">
+                  {chartData.map((d, idx) => {
+                    const heightPercent = Math.max(10, Math.round((d.sales / maxSales) * 100));
+                    const isPeak = d.sales === maxSales && d.sales > 0;
+                    return (
                       <div
-                        style={{ height: `${heightPercent}%` }}
-                        className={`w-full rounded-t-lg transition-all duration-300 ${
-                          idx === 4
-                            ? "bg-[#76513B] shadow-sm"
-                            : "bg-[#EAE4DC] hover:bg-[#A15D16]"
-                        }`}
-                      />
-                      <span className="text-[10px] font-mono text-[#716B63] mt-1">
-                        {d.hour}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
+                        key={d.label + idx}
+                        className="flex-1 min-w-[28px] flex flex-col items-center gap-1 group h-full justify-end"
+                      >
+                        {/* Tooltip on Hover */}
+                        <div className="opacity-0 group-hover:opacity-100 transition-opacity text-[10px] font-mono bg-[#29241F] text-white px-2 py-1 rounded shadow-md whitespace-nowrap mb-1 z-10 pointer-events-none">
+                          {formatPaise(d.sales)} ({d.orders} ord)
+                        </div>
+                        <div
+                          style={{ height: `${heightPercent}%` }}
+                          className={`w-full rounded-t-md transition-all duration-300 ${
+                            isPeak
+                              ? "bg-[#76513B] shadow-sm"
+                              : "bg-[#EAE4DC] hover:bg-[#A15D16]"
+                          }`}
+                        />
+                        <span className="text-[9px] font-mono text-[#716B63] mt-1 truncate max-w-[32px] text-center">
+                          {d.label}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
 
@@ -280,30 +416,54 @@ export default function DashboardPage() {
                 </span>
               </div>
 
-              <div className="space-y-3.5">
-                {topProducts.map((p, idx) => (
-                  <div key={p.name} className="space-y-1">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium text-[#29241F]">
-                        {idx + 1}. {p.name}
-                      </span>
-                      <span className="font-mono font-semibold text-[#76513B]">
-                        {formatPaise(p.revenuePaise)}
-                      </span>
-                    </div>
-                    <div className="w-full h-1.5 rounded-full bg-[#F7F5F0] overflow-hidden">
-                      <div
-                        style={{ width: `${p.share * 2.5}%` }}
-                        className="h-full rounded-full bg-[#76513B]"
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
+              {isLoading && bestselling.length === 0 ? (
+                <div className="py-12 flex items-center justify-center text-xs text-[#716B63] gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin text-[#76513B]" />
+                  <span>Loading product velocity...</span>
+                </div>
+              ) : bestselling.length === 0 ? (
+                <div className="py-8 text-center text-xs text-[#716B63]">
+                  No products sold in this period.
+                </div>
+              ) : (
+                <div className="space-y-3.5">
+                  {bestselling.slice(0, 5).map((p, idx) => {
+                    const revenue = p.totalRevenuePaise ?? p.revenuePaise ?? 0;
+                    const qty = p.totalQuantitySold ?? p.quantitySold ?? 0;
+                    const widthPct = Math.round((revenue / maxProductRevenue) * 100);
+                    return (
+                      <div key={p.productId || p.productName || idx} className="space-y-1">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-medium text-[#29241F] truncate pr-2">
+                            {idx + 1}. {p.productName}
+                          </span>
+                          <span className="font-mono font-semibold text-[#76513B] shrink-0">
+                            {formatPaise(revenue)}
+                          </span>
+                        </div>
+                        <div className="w-full h-1.5 rounded-full bg-[#F7F5F0] overflow-hidden">
+                          <div
+                            style={{ width: `${Math.max(8, widthPct)}%` }}
+                            className="h-full rounded-full bg-[#76513B]"
+                          />
+                        </div>
+                        <div className="text-[10px] text-[#716B63] flex justify-between">
+                          <span>{qty} units sold</span>
+                          {p.estimatedProfitPaise ? (
+                            <span>Profit: {formatPaise(p.estimatedProfitPaise)}</span>
+                          ) : (
+                            <span className="text-[#326B53]">Signature beverage</span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             <div className="mt-4 pt-4 border-t border-[#F2EEE9] text-[11px] text-[#716B63] flex items-center justify-between">
-              <span>5 signature items drive 84% of revenue</span>
+              <span>Verified PostgreSQL menu analytics</span>
               <ArrowUpRight className="w-3.5 h-3.5 text-[#76513B]" />
             </div>
           </div>
