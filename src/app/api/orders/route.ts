@@ -1,0 +1,32 @@
+import { NextRequest } from "next/server";
+import { createOrder, getOrders } from "@/features/pos/services/order.service";
+import { createOrderSchema } from "@/features/pos/types";
+import { apiSuccess, apiError } from "@/lib/api-response";
+import { ZodError } from "zod";
+
+export async function GET(request: NextRequest) {
+  try {
+    const searchParams = request.nextUrl.searchParams;
+    const statusFilter = searchParams.get("status") || undefined;
+    const orders = await getOrders(statusFilter);
+    return apiSuccess(orders);
+  } catch (err: unknown) {
+    const error = err as Error;
+    return apiError(error.message || "Failed to query orders", 500);
+  }
+}
+
+export async function POST(request: NextRequest) {
+  try {
+    const body = await request.json();
+    const validatedInput = createOrderSchema.parse(body);
+    const order = await createOrder(validatedInput);
+    return apiSuccess(order, 201);
+  } catch (err: unknown) {
+    if (err instanceof ZodError) {
+      return apiError(err.issues.map((i) => i.message).join(", "), 400, "VALIDATION_ERROR");
+    }
+    const error = err as Error;
+    return apiError(error.message || "Failed to create order", 400);
+  }
+}

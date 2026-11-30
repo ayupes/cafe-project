@@ -1,109 +1,391 @@
-# API Contracts & Service Conventions
+# KOVA API Contracts & Service Specifications
 
-This document specifies the communication standards, status lifecycle conventions, and provisional endpoint inventory for the KOVA platform.
-
-> [!IMPORTANT]
-> **Status: PROVISIONAL**
-> All endpoint paths, parameters, and payload structures listed in this document represent the initial planned surface area for frontend/backend coordination. Final request and response schemas will be formally locked once the backend database schema and Drizzle models are approved.
+This document defines the actual request and response structures, status codes, and payload contracts for all implemented backend endpoints in Milestone 3.
 
 ---
 
-## 1. General API & Protocol Conventions
+## 1. General Conventions
 
-### 1.1 Communication Patterns
-- **Next.js App Router Route Handlers:** RESTful JSON endpoints located under `src/app/api/v1/*`.
-- **Server Actions:** Used for direct form submissions and mutations within React Server Components where appropriate.
-- **Supabase Realtime:** WebSocket subscriptions for live event broadcasts (e.g., new kitchen tickets, order status updates).
-
-### 1.2 Data Standards & Types
-- **Monetary Values:** All prices, sub-totals, discounts, taxes, and transaction amounts MUST be represented as **integer paise** (`1 INR = 100 paise`). No floating-point currencies.
-- **Timestamps:** Standard ISO-8601 UTC strings (`YYYY-MM-DDTHH:mm:ss.sssZ`).
-- **Identifiers:** UUIDv4 strings for entities (`id: string`).
-- **Response Format:**
+- **Base URL:** `/api/*`
+- **Monetary Units:** All prices, sub-totals, discounts, taxes, and payment amounts are represented strictly as **integer paise** (`1 INR = 100 paise`).
+- **Standard Success Response Format:**
   ```json
   {
-    "data": { ... } | [ ... ],
-    "error": null | { "code": "STRING_CODE", "message": "Human readable message" }
+    "success": true,
+    "data": { ... } | [ ... ]
   }
   ```
+- **Standard Error Response Format:**
+  ```json
+  {
+    "success": false,
+    "error": {
+      "message": "Human-readable description of error",
+      "code": "ERROR_CODE"
+    }
+  }
+  ```
+- **HTTP Status Codes:**
+  - `200 OK`: Request succeeded.
+  - `201 Created`: Resource successfully created.
+  - `400 Bad Request`: Validation failure or invalid lifecycle transition.
+  - `404 Not Found`: Target resource was not found.
+  - `409 Conflict`: Insufficient stock or conflict.
+  - `500 Internal Server Error`: Unhandled server exception.
 
 ---
 
-## 2. Provisional Endpoint Inventory
+## 2. Menu & Products API
 
-### 2.1 Products & Menu (`/api/v1/products`)
-*Manages menu categories, product catalog, recipes, and real-time item availability.*
+### `GET /api/products`
+Returns all active menu categories and available products, grouped for frontend navigation.
 
-| Method | Endpoint | Purpose | Access Role |
-| :--- | :--- | :--- | :--- |
-| `GET` | `/api/v1/products` | Retrieve active menu items grouped by category with pricing | Cashier, Manager |
-| `GET` | `/api/v1/products/:id` | Retrieve single product details including recipe references | Manager |
-| `POST` | `/api/v1/products` | Create a new menu item | Manager |
-| `PATCH` | `/api/v1/products/:id` | Update product details, price, or active status | Manager |
-| `PATCH` | `/api/v1/products/:id/availability` | Quick toggle for out-of-stock / available status | Cashier, Kitchen, Manager |
-
----
-
-### 2.2 Orders & Order Lifecycle (`/api/v1/orders`)
-*Handles order creation, ticket dispatching, table associations, and kitchen status transitions.*
-
-| Method | Endpoint | Purpose | Access Role |
-| :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/orders` | Create a new order with snapshot item prices and dispatch ticket | Cashier |
-| `GET` | `/api/v1/orders` | Query orders with status, date, or table filters | Cashier, Manager |
-| `GET` | `/api/v1/orders/active` | Query active orders for POS and Kitchen displays | Cashier, Kitchen |
-| `GET` | `/api/v1/orders/:id` | Retrieve full order details including items and payment status | Cashier, Kitchen, Manager |
-| `PATCH` | `/api/v1/orders/:id/status` | Advance status (`pending` -> `in_prep` -> `ready` -> `completed` -> `cancelled`) | Kitchen, Cashier |
-| `POST` | `/api/v1/orders/:id/cancel` | Cancel order with reason (does NOT automatically restore stock) | Manager, Cashier |
-
-> **Inventory Depletion Trigger:** When an order's status transitions to `in_prep` (Preparation Started), the backend triggers recipe-based ingredient stock consumption.
-
----
-
-### 2.3 Payments & Transactions (`/api/v1/payments`)
-*Manages transaction records, payment methods, and refunds in an isolated ledger.*
-
-| Method | Endpoint | Purpose | Access Role |
-| :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/payments` | Record a payment transaction for an order (cash, card, UPI) with idempotency key | Cashier |
-| `GET` | `/api/v1/payments/:id` | Retrieve transaction details and receipt info | Cashier, Manager |
-| `POST` | `/api/v1/payments/:id/refund` | Process full or partial refund against a recorded payment | Manager |
-| `GET` | `/api/v1/orders/:orderId/payments` | List all payment attempts and transactions associated with an order | Cashier, Manager |
-
----
-
-### 2.4 Ingredients & Inventory (`/api/v1/inventory`)
-*Manages raw ingredient master catalog, stock levels, stock movement logs, and recipe mappings.*
-
-| Method | Endpoint | Purpose | Access Role |
-| :--- | :--- | :--- | :--- |
-| `GET` | `/api/v1/inventory/ingredients` | List all ingredients with current stock levels and unit of measure | Manager, Kitchen |
-| `POST` | `/api/v1/inventory/restock` | Record stock receipt / manual restock entry | Manager |
-| `POST` | `/api/v1/inventory/wastage` | Record recorded wastage or spoilage | Manager, Kitchen |
-| `GET` | `/api/v1/inventory/ledger` | Audit log of stock movements (depletions, restocks, adjustments) | Manager |
-| `GET` | `/api/v1/inventory/recipes/:productId` | Retrieve recipe ingredient proportions for a product | Manager |
-| `PUT` | `/api/v1/inventory/recipes/:productId` | Define or update recipe ingredient mapping for a product | Manager |
+**Response `200 OK`:**
+```json
+{
+  "success": true,
+  "data": {
+    "categories": [
+      {
+        "id": "e4b7b252-870f-4886-9040-023a1a36423c",
+        "name": "Espresso & Coffee",
+        "slug": "espresso-coffee",
+        "description": "Artisanal espresso and handcrafted hot coffees",
+        "displayOrder": 1,
+        "products": [
+          {
+            "id": "97e64fe2-efb4-4b47-ba21-17180556da87",
+            "categoryId": "e4b7b252-870f-4886-9040-023a1a36423c",
+            "name": "Cappuccino",
+            "slug": "cappuccino",
+            "description": "Balanced espresso topped with silky, aerated whole milk foam",
+            "pricePaise": 24000,
+            "isAvailable": true
+          }
+        ]
+      }
+    ],
+    "allProducts": [
+      {
+        "id": "97e64fe2-efb4-4b47-ba21-17180556da87",
+        "categoryId": "e4b7b252-870f-4886-9040-023a1a36423c",
+        "name": "Cappuccino",
+        "slug": "cappuccino",
+        "description": "Balanced espresso topped with silky, aerated whole milk foam",
+        "pricePaise": 24000,
+        "isAvailable": true
+      }
+    ]
+  }
+}
+```
 
 ---
 
-### 2.5 Sales & Operational Analytics (`/api/v1/analytics`)
-*Delivers verified reporting derived directly from PostgreSQL aggregations.*
+## 3. Order APIs & Lifecycle
 
-| Method | Endpoint | Purpose | Access Role |
-| :--- | :--- | :--- | :--- |
-| `GET` | `/api/v1/analytics/summary` | Today's KPI metrics (gross sales in paise, net sales, order count, AOV) | Manager |
-| `GET` | `/api/v1/analytics/revenue` | Time-series revenue data across dates/hours for Recharts visualizations | Manager |
-| `GET` | `/api/v1/analytics/top-products` | Product sales velocity ranking by volume and revenue | Manager |
-| `GET` | `/api/v1/analytics/hourly-load` | Order distribution by hour of day for staffing and prep forecasting | Manager |
-| `GET` | `/api/v1/analytics/inventory-health` | Low-stock alerts, reorder thresholds, and depletion velocity | Manager |
+### `POST /api/orders`
+Creates a new order. Totals are calculated server-side from authoritative database prices.
+
+**Request Body:**
+```json
+{
+  "orderType": "dine_in",
+  "tableNumber": "T-04",
+  "customerName": "Rohan",
+  "notes": "Extra hot",
+  "items": [
+    {
+      "productId": "97e64fe2-efb4-4b47-ba21-17180556da87",
+      "quantity": 2,
+      "notes": "Oat milk sub if available"
+    }
+  ]
+}
+```
+
+**Response `201 Created`:**
+```json
+{
+  "success": true,
+  "data": {
+    "id": "7bf3f345-2d64-44b2-a4e1-eb128147d332",
+    "orderNumber": "ORD-20261130-4921",
+    "orderType": "dine_in",
+    "tableNumber": "T-04",
+    "customerName": "Rohan",
+    "status": "pending",
+    "paymentStatus": "unpaid",
+    "subtotalPaise": 48000,
+    "discountPaise": 0,
+    "taxPaise": 0,
+    "totalPaise": 48000,
+    "notes": "Extra hot",
+    "prepStartedAt": null,
+    "completedAt": null,
+    "cancelledAt": null,
+    "cancellationReason": null,
+    "createdAt": "2026-11-30T14:50:00.000Z",
+    "items": [
+      {
+        "id": "31b0e9df-dc61-464a-9128-4e55e3a89047",
+        "orderId": "7bf3f345-2d64-44b2-a4e1-eb128147d332",
+        "productId": "97e64fe2-efb4-4b47-ba21-17180556da87",
+        "productName": "Cappuccino",
+        "unitPricePaise": 24000,
+        "quantity": 2,
+        "subtotalPaise": 48000,
+        "notes": "Oat milk sub if available"
+      }
+    ]
+  }
+}
+```
 
 ---
 
-## 3. Realtime Events (Supabase Realtime Channels)
+### `GET /api/orders`
+Retrieves a list of orders. Supports optional status filtering.
 
-- `channel: kitchen_tickets`
-  - Event `order_created`: Dispatched when cashier registers a new kitchen order.
-  - Event `order_status_updated`: Dispatched when prep status advances.
-- `channel: pos_updates`
-  - Event `order_ready`: Notifies cashiers when orders are ready for collection.
-  - Event `stock_depleted`: Alerts cashiers if an item becomes 86'd (unavailable).
+**Query Parameters:**
+- `status`: Comma-separated list of statuses, e.g. `?status=pending,in_prep` or `?status=all`.
+
+**Response `200 OK`:**
+```json
+{
+  "success": true,
+  "data": [
+    {
+      "id": "7bf3f345-2d64-44b2-a4e1-eb128147d332",
+      "orderNumber": "ORD-20261130-4921",
+      "status": "pending",
+      "paymentStatus": "unpaid",
+      "totalPaise": 48000,
+      "items": [ ... ]
+    }
+  ]
+}
+```
+
+---
+
+### `GET /api/orders/[id]`
+Retrieves full details of a specific order, including its items and payment transaction records.
+
+**Response `200 OK`:**
+```json
+{
+  "success": true,
+  "data": {
+    "id": "7bf3f345-2d64-44b2-a4e1-eb128147d332",
+    "orderNumber": "ORD-20261130-4921",
+    "status": "in_prep",
+    "paymentStatus": "partially_paid",
+    "totalPaise": 48000,
+    "items": [ ... ],
+    "payments": [ ... ]
+  }
+}
+```
+
+---
+
+### `PATCH /api/orders/[id]/status`
+Advances an order's lifecycle status.
+
+**Allowed State Transitions:**
+- `pending` -> `in_prep`, `cancelled`
+- `in_prep` -> `ready`, `cancelled`
+- `ready` -> `completed`, `cancelled`
+- `completed` (terminal)
+- `cancelled` (terminal)
+
+> **Important Inventory Rule:** Transitioning to `in_prep` triggers automatic recipe-based inventory consumption. If stock is insufficient, the call fails with `409 Conflict`. Cancelling an order after preparation never restores consumed ingredients automatically.
+
+**Request Body:**
+```json
+{
+  "status": "in_prep"
+}
+```
+
+**Response `200 OK`:**
+```json
+{
+  "success": true,
+  "data": {
+    "id": "7bf3f345-2d64-44b2-a4e1-eb128147d332",
+    "status": "in_prep",
+    "prepStartedAt": "2026-11-30T14:52:00.000Z"
+  }
+}
+```
+
+**Error Response `409 Conflict` (Insufficient Stock):**
+```json
+{
+  "success": false,
+  "error": {
+    "message": "Insufficient stock for preparation: Specialty Espresso Blend Beans: required 36g, available 10g",
+    "code": "INSUFFICIENT_STOCK"
+  }
+}
+```
+
+---
+
+## 4. Inventory APIs
+
+### `GET /api/inventory`
+Returns all tracked ingredients, current stock levels, base units, and reorder thresholds.
+
+**Response `200 OK`:**
+```json
+{
+  "success": true,
+  "data": [
+    {
+      "id": "3b1cbff2-d6f7-4144-8ea0-3f4066929944",
+      "name": "Specialty Espresso Blend Beans",
+      "unit": "g",
+      "currentStock": 25000,
+      "reorderThreshold": 5000,
+      "costPerUnitPaise": 250,
+      "updatedAt": "2026-11-30T14:48:00.000Z"
+    }
+  ]
+}
+```
+
+---
+
+### `POST /api/inventory/restock`
+Records a manual restock or shipment arrival. Updates stock and inserts a `stock_movements` record atomically.
+
+**Request Body:**
+```json
+{
+  "ingredientId": "3b1cbff2-d6f7-4144-8ea0-3f4066929944",
+  "quantity": 5000,
+  "reason": "Shipment #104 arrival",
+  "idempotencyKey": "restock-shipment-104-beans"
+}
+```
+
+**Response `201 Created`:**
+```json
+{
+  "success": true,
+  "data": {
+    "ingredient": {
+      "id": "3b1cbff2-d6f7-4144-8ea0-3f4066929944",
+      "currentStock": 30000
+    },
+    "movement": {
+      "id": "b182cb6a-72ef-4e3a-9e12-c244b7d526a1",
+      "movementType": "restock",
+      "quantity": 5000,
+      "resultingStock": 30000
+    }
+  }
+}
+```
+
+---
+
+## 5. Payment API
+
+### `POST /api/payments`
+Records a payment for an order. Supports partial payments, enforces idempotency, prevents overpayment, and updates order `paymentStatus` atomically.
+
+**Request Body:**
+```json
+{
+  "orderId": "7bf3f345-2d64-44b2-a4e1-eb128147d332",
+  "amountPaise": 24000,
+  "paymentMethod": "upi",
+  "idempotencyKey": "pay_tx_9128391283",
+  "transactionReference": "UPI/239102931/OKAXIS",
+  "notes": "Paid via QR code"
+}
+```
+
+**Response `201 Created`:**
+```json
+{
+  "success": true,
+  "data": {
+    "payment": {
+      "id": "a17f2231-c0e4-4fa9-8392-f018e382b610",
+      "orderId": "7bf3f345-2d64-44b2-a4e1-eb128147d332",
+      "amountPaise": 24000,
+      "paymentMethod": "upi",
+      "status": "completed",
+      "idempotencyKey": "pay_tx_9128391283",
+      "transactionReference": "UPI/239102931/OKAXIS",
+      "createdAt": "2026-11-30T14:55:00.000Z"
+    },
+    "order": {
+      "id": "7bf3f345-2d64-44b2-a4e1-eb128147d332",
+      "paymentStatus": "partially_paid"
+    },
+    "isDuplicate": false
+  }
+}
+```
+
+**Idempotent Retry Response `200 OK`:**
+When submitting an identical `idempotencyKey`, the existing payment record is returned with `"isDuplicate": true`.
+
+**Error Response `400 Bad Request` (Overpayment):**
+```json
+{
+  "success": false,
+  "error": {
+    "message": "Overpayment rejected: payment amount (50000 paise) exceeds remaining balance (24000 paise)",
+    "code": "PAYMENT_ERROR"
+  }
+}
+```
+
+---
+
+## 6. Sales Overview Analytics
+
+### `GET /api/analytics/overview`
+Delivers real-time business performance metrics derived purely from verified completed payments in PostgreSQL.
+
+**Response `200 OK`:**
+```json
+{
+  "success": true,
+  "data": {
+    "summary": {
+      "netSalesPaise": 240000,
+      "completedPaymentCount": 8,
+      "totalOrders": 8,
+      "paidOrdersCount": 7,
+      "averageOrderValuePaise": 34286
+    },
+    "salesByDay": [
+      {
+        "date": "2026-11-30",
+        "salesPaise": 240000,
+        "paymentCount": 8
+      }
+    ],
+    "bestsellingProducts": [
+      {
+        "productName": "Cappuccino",
+        "totalQuantitySold": 12,
+        "totalRevenuePaise": 288000
+      },
+      {
+        "productName": "Ceremonial Matcha Latte",
+        "totalQuantitySold": 5,
+        "totalRevenuePaise": 155000
+      }
+    ]
+  }
+}
+```

@@ -14,12 +14,7 @@ async function verifyDatabaseConnection() {
     process.exit(0);
   }
 
-  // Mask password in output for security
-  const maskedUrl = connectionString.replace(
-    /(postgres(?:ql)?:\/\/[^:]+:)([^@]+)(@.+)/,
-    "$1****$3"
-  );
-  console.log(`Connecting to: ${maskedUrl}`);
+  console.log("Attempting connection to configured PostgreSQL database...");
 
   const sql = postgres(connectionString, {
     connect_timeout: 5,
