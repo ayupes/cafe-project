@@ -70,7 +70,7 @@ export function useKovaStore() {
   // Fetch live products & categories from backend
   const fetchProducts = useCallback(async () => {
     try {
-      const res = await fetch("/api/products");
+      const res = await fetch("/api/products", { credentials: "include" });
       if (res.ok) {
         const json = await res.json();
         if (json.success && json.data?.categories?.length > 0) {
@@ -110,7 +110,7 @@ export function useKovaStore() {
   // Fetch live orders
   const fetchOrders = useCallback(async () => {
     try {
-      const res = await fetch("/api/orders");
+      const res = await fetch("/api/orders", { credentials: "include" });
       if (res.ok) {
         const json = await res.json();
         if (json.success && Array.isArray(json.data) && json.data.length > 0) {
@@ -135,7 +135,7 @@ export function useKovaStore() {
   // Fetch live inventory
   const fetchInventory = useCallback(async () => {
     try {
-      const res = await fetch("/api/inventory");
+      const res = await fetch("/api/inventory", { credentials: "include" });
       if (res.ok) {
         const json = await res.json();
         if (json.success && Array.isArray(json.data) && json.data.length > 0) {
@@ -290,6 +290,7 @@ export function useKovaStore() {
         const res = await fetch("/api/orders", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          credentials: "include",
           body: JSON.stringify(orderPayload),
         });
 
@@ -303,6 +304,7 @@ export function useKovaStore() {
               const payRes = await fetch("/api/payments", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
+                credentials: "include",
                 body: JSON.stringify({
                   orderId: created.id,
                   amountPaise: created.totalPaise,
@@ -384,6 +386,7 @@ export function useKovaStore() {
         const res = await fetch(`/api/orders/${orderId}/status`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
+          credentials: "include",
           body: JSON.stringify({ status: nextStatus, reason }),
         });
 
@@ -446,6 +449,7 @@ export function useKovaStore() {
         const res = await fetch("/api/inventory/restock", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          credentials: "include",
           body: JSON.stringify({ ingredientId, quantity, reason }),
         });
         if (res.ok) {

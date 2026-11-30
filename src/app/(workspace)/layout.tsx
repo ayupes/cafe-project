@@ -10,6 +10,7 @@ import {
   ReceiptText,
   Sparkles,
 } from "lucide-react";
+import { AuthBanner } from "@/components/auth-banner";
 
 const NAV_ITEMS = [
   {
@@ -140,6 +141,7 @@ export default function WorkspaceLayout({
 
       {/* Main Workspace Body */}
       <main className="flex-1 flex flex-col h-full overflow-hidden bg-[#F7F5F0]">
+        <AuthBanner />
         {children}
       </main>
     </div>

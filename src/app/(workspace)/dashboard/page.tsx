@@ -34,7 +34,8 @@ export default function DashboardPage() {
   const fetchLiveAnalytics = useCallback(async () => {
     setIsLoading(true);
     try {
-      const res = await fetch("/api/analytics/overview");
+      const days = timeRange === "today" ? "1" : timeRange === "week" ? "7" : "30";
+      const res = await fetch(`/api/analytics/overview?days=${days}`, { credentials: "include" });
       if (res.ok) {
         const json = await res.json();
         if (json.success && json.data) {
@@ -46,7 +47,7 @@ export default function DashboardPage() {
     } catch {}
 
     setIsLoading(false);
-  }, []);
+  }, [timeRange]);
 
   useEffect(() => {
     if (!isFetchedRef.current) {
