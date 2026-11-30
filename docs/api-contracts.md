@@ -95,6 +95,19 @@ Retrieves the profile and role of the currently authenticated user.
 }
 ```
 
+### `POST /api/auth/logout`
+Server-side logout that clears the `kova-demo-token` `HttpOnly` session cookie with matching security attributes (`Max-Age=0`). Includes Origin-based CSRF protection.
+
+**Response `200 OK`:**
+```json
+{
+  "success": true,
+  "data": {
+    "message": "Logged out successfully"
+  }
+}
+```
+
 ---
 
 ## 3. Menu & Products API
@@ -406,6 +419,62 @@ When submitting an identical `idempotencyKey`, the existing payment record is re
   "error": {
     "message": "Overpayment rejected: payment amount (50000 paise) exceeds remaining balance (24000 paise)",
     "code": "PAYMENT_ERROR"
+  }
+}
+```
+
+### `GET /api/payments`
+Retrieves paginated payment ledger records from PostgreSQL joined with order numbers and metadata, accompanied by total settled volume and tender method mix statistics.
+
+**Headers:** `Cookie: kova-demo-token=...` or `Authorization: Bearer <token>`
+
+**Query Parameters:**
+- `limit` (optional, integer, default: 50, max: 100)
+- `offset` (optional, integer, default: 0)
+- `status` (optional, string: `completed` | `pending` | `failed` | `refunded` | `all`)
+- `paymentMethod` (optional, string: `cash` | `card` | `upi` | `all`)
+
+**Response `200 OK`:**
+```json
+{
+  "success": true,
+  "data": {
+    "payments": [
+      {
+        "id": "e4a77df3-678c-4c7b-b530-84cf909d9412",
+        "orderId": "7bf3f345-2d64-44b2-a4e1-eb128147d332",
+        "orderNumber": "ORD-20261130-1842",
+        "orderType": "dine_in",
+        "customerName": "Aditya",
+        "orderTotalPaise: 48000,
+        "amountPaise": 48000,
+        "paymentMethod": "upi",
+        "status": "completed",
+        "idempotencyKey": "pos-pay-7bf3f345-1764512900",
+        "transactionReference": "UPI-829142",
+        "createdAt": "2026-11-30T14:55:00.000Z"
+      }
+    ],
+    "pagination": {
+      "limit": 50,
+      "offset": 0,
+      "total": 1174
+    },
+    "summary": {
+      "totalSettledVolumePaise": 32845000,
+      "totalTransactionsCount": 1174,
+      "methodMix": {
+        "upiCount": 798,
+        "upiPaise": 22334600,
+        "upiSharePct": 68,
+        "cardCount": 282,
+        "cardPaise": 7882800,
+        "cardSharePct": 24,
+        "cashCount": 94,
+        "cashPaise": 2627600,
+        "cashSharePct": 8
+      }
+    }
   }
 }
 ```
