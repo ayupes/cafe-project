@@ -1,7 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useMemo, useDeferredValue, useCallback } from "react";
-import Link from "next/link";
+import React, { useState, useMemo, useDeferredValue, useCallback } from "react";
 import Image from "next/image";
 import {
   Search,
@@ -16,12 +15,8 @@ import {
   Clock,
   AlertCircle,
   Coffee,
-  ChefHat,
-  BarChart3,
-  ChevronDown,
-  User,
-  LogOut,
 } from "lucide-react";
+import { WorkspaceDropdown } from "@/components/workspace-dropdown";
 import { useKovaStore } from "@/features/pos/hooks/use-kova-store";
 import { ProductModal } from "@/features/pos/components/product-modal";
 import { Product } from "@/features/pos/views/mock-data";
@@ -117,7 +112,6 @@ export default function PosPage() {
     setOrderNotes,
     isSubmitting,
     notification,
-    currentUser,
     addToCart,
     updateCartQuantity,
     clearCart,
@@ -129,38 +123,7 @@ export default function PosPage() {
   // Pre-tax subtotal for intuitive checkout breakdown: Total − GST
   const displayedSubtotalPaise = cartTotalPaise - cartTaxPaise;
 
-  const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [lastTableNumber, setLastTableNumber] = useState<string>("T-01");
-  const dropdownRef = useRef<HTMLDivElement>(null);
-
-  // Keyboard Escape and click-outside dismissal
-  useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
-        setIsDropdownOpen(false);
-      }
-    }
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        setIsDropdownOpen(false);
-      }
-    }
-    if (isDropdownOpen) {
-      document.addEventListener("mousedown", handleClickOutside);
-      document.addEventListener("keydown", handleKeyDown);
-    }
-    return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [isDropdownOpen]);
-
-  const handleLogout = async () => {
-    try {
-      await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
-    } catch {}
-    window.location.reload();
-  };
 
   const [activeCategorySlug, setActiveCategorySlug] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -261,82 +224,7 @@ export default function PosPage() {
               </div>
 
               {/* Discreet Account / Workspace Dropdown */}
-              <div className="relative" ref={dropdownRef}>
-                <button
-                  type="button"
-                  onClick={() => setIsDropdownOpen((prev) => !prev)}
-                  title={currentUser?.email || "Account & Workspaces"}
-                  className="flex items-center gap-1.5 p-1.5 rounded-xl border border-[#E8E2D9] bg-[#FAF9F6] hover:bg-[#F2EEE9] text-[#716B63] hover:text-[#29241F] transition-colors focus:outline-none focus:ring-2 focus:ring-[#76513B]/20 cursor-pointer"
-                  aria-haspopup="true"
-                  aria-expanded={isDropdownOpen}
-                  aria-label="Account and workspace options"
-                >
-                  <div className="w-6 h-6 rounded-lg bg-[#76513B] text-white flex items-center justify-center">
-                    <User className="w-3.5 h-3.5" />
-                  </div>
-                  <ChevronDown
-                    className={`w-3.5 h-3.5 text-[#716B63] transition-transform duration-150 ${
-                      isDropdownOpen ? "rotate-180" : ""
-                    }`}
-                  />
-                </button>
-
-                {isDropdownOpen && (
-                  <div
-                    className="absolute right-0 top-full mt-2 w-52 bg-white rounded-xl shadow-lg border border-[#E8E2D9] py-1.5 z-50 origin-top-right transition-all duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] animate-in fade-in zoom-in-95"
-                    role="menu"
-                  >
-                    <div className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#A0988E]">
-                      Switch workspace
-                    </div>
-                    <Link
-                      href="/pos"
-                      onClick={() => setIsDropdownOpen(false)}
-                      className="flex items-center justify-between px-3 py-1.5 text-xs font-medium text-[#29241F] hover:bg-[#F7F5F0] rounded-lg mx-1 transition-colors"
-                      role="menuitem"
-                    >
-                      <span className="flex items-center gap-2">
-                        <Coffee className="w-3.5 h-3.5 text-[#76513B]" />
-                        <span>Point of Sale</span>
-                      </span>
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#326B53]" />
-                    </Link>
-                    <Link
-                      href="/kitchen"
-                      onClick={() => setIsDropdownOpen(false)}
-                      className="flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-[#716B63] hover:text-[#29241F] hover:bg-[#F7F5F0] rounded-lg mx-1 transition-colors"
-                      role="menuitem"
-                    >
-                      <ChefHat className="w-3.5 h-3.5 text-[#716B63]" />
-                      <span>Kitchen</span>
-                    </Link>
-                    <Link
-                      href="/dashboard"
-                      onClick={() => setIsDropdownOpen(false)}
-                      className="flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-[#716B63] hover:text-[#29241F] hover:bg-[#F7F5F0] rounded-lg mx-1 transition-colors"
-                      role="menuitem"
-                    >
-                      <BarChart3 className="w-3.5 h-3.5 text-[#716B63]" />
-                      <span>Management</span>
-                    </Link>
-
-                    <div className="my-1 border-t border-[#F2EEE9]" />
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsDropdownOpen(false);
-                        handleLogout();
-                      }}
-                      className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-[#716B63] hover:text-[#B3423E] hover:bg-[#FFF5F5] rounded-lg mx-1 transition-colors cursor-pointer text-left"
-                      role="menuitem"
-                    >
-                      <LogOut className="w-3.5 h-3.5" />
-                      <span>Sign out</span>
-                    </button>
-                  </div>
-                )}
-              </div>
+              <WorkspaceDropdown activeWorkspace="pos" />
             </div>
           </div>
 

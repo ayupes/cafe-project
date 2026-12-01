@@ -25,3 +25,11 @@ export const updateOrderStatusSchema = z.object({
 });
 
 export type UpdateOrderStatusInput = z.infer<typeof updateOrderStatusSchema>;
+
+export const posCheckoutSchema = createOrderSchema.extend({
+  paymentMethod: z.enum(["cash", "card", "upi"]),
+  idempotencyKey: z.string().min(8).max(128).optional(),
+  transactionReference: z.string().max(128).optional(),
+});
+
+export type PosCheckoutInput = z.infer<typeof posCheckoutSchema>;

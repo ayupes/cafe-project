@@ -84,6 +84,8 @@ export interface Order {
   prepStartedAt?: string | null;
   completedAt?: string | null;
   cancelledAt?: string | null;
+  cancellationReason?: string | null;
+  updatedAt?: string;
   createdAt: string;
   items: OrderItem[];
   payments?: Payment[];

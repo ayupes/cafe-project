@@ -8,33 +8,46 @@ export interface DateFilterOptions {
   days?: number | string; // e.g. 7, 30, 60, or "all"
 }
 
+const CAFE_TIMEZONE = "Asia/Kolkata";
+const CAFE_UTC_OFFSET = "+05:30";
+
 export function formatDateString(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
+  return new Intl.DateTimeFormat("en-CA", { timeZone: CAFE_TIMEZONE }).format(date);
+}
+
+function shiftDateString(ymd: string, deltaDays: number): string {
+  const [y, m, d] = ymd.split("-").map(Number);
+  const shifted = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  const year = shifted.getUTCFullYear();
+  const month = String(shifted.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(shifted.getUTCDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
 }
 
 export function getDateBounds(options?: DateFilterOptions) {
-  let startDate: Date;
-  const endDate: Date = new Date();
-  endDate.setHours(23, 59, 59, 999);
+  const todayStr = formatDateString(new Date());
 
   if (options?.from && options?.to) {
-    const [fromY, fromM, fromD] = options.from.split("-").map(Number);
-    startDate = new Date(fromY, fromM - 1, fromD, 0, 0, 0, 0);
-
-    const [toY, toM, toD] = options.to.split("-").map(Number);
-    const toDate = new Date(toY, toM - 1, toD, 23, 59, 59, 999);
-    return { startDate, endDate: toDate };
-  } else if (options?.days === "all") {
-    startDate = new Date(2020, 0, 1, 0, 0, 0, 0);
-  } else {
-    const numDays = typeof options?.days === "number" ? options.days : parseInt(options?.days || "30", 10) || 30;
-    startDate = new Date();
-    startDate.setDate(startDate.getDate() - numDays);
-    startDate.setHours(0, 0, 0, 0);
+    const startDate = new Date(`${options.from}T00:00:00.000${CAFE_UTC_OFFSET}`);
+    const endDate = new Date(`${options.to}T23:59:59.999${CAFE_UTC_OFFSET}`);
+    return { startDate, endDate };
   }
+
+  if (options?.days === "all") {
+    const startDate = new Date(`2020-01-01T00:00:00.000${CAFE_UTC_OFFSET}`);
+    const endDate = new Date(`${todayStr}T23:59:59.999${CAFE_UTC_OFFSET}`);
+    return { startDate, endDate };
+  }
+
+  const parsedDays =
+    typeof options?.days === "number"
+      ? options.days
+      : parseInt(options?.days || "30", 10) || 30;
+  const numDays = Math.max(1, parsedDays);
+  // Inclusive IST calendar days: 1 => today only, 7 => today + 6 preceding days
+  const startStr = shiftDateString(todayStr, -(numDays - 1));
+  const startDate = new Date(`${startStr}T00:00:00.000${CAFE_UTC_OFFSET}`);
+  const endDate = new Date(`${todayStr}T23:59:59.999${CAFE_UTC_OFFSET}`);
 
   return { startDate, endDate };
 }
@@ -152,10 +165,11 @@ export async function getSalesOverview(filter?: DateFilterOptions) {
   const estimatedGrossMarginPct =
     netSalesPaise > 0 ? parseFloat(((estimatedGrossProfitPaise / netSalesPaise) * 100).toFixed(1)) : 0;
 
-  // 4. Daily sales series
+  // 4. Daily sales series (IST calendar days, chronological)
+  const istPaymentDay = sql`to_char(${payments.createdAt} AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD')`;
   const salesByDay = await db
     .select({
-      date: sql<string>`to_char(${payments.createdAt}, 'YYYY-MM-DD')`,
+      date: sql<string>`${istPaymentDay}`,
       salesPaise: sql<number>`sum(${payments.amountPaise})::int`,
       paymentCount: sql<number>`count(${payments.id})::int`,
     })
@@ -167,10 +181,10 @@ export async function getSalesOverview(filter?: DateFilterOptions) {
         lte(payments.createdAt, endDate)
       )
     )
-    .groupBy(sql`to_char(${payments.createdAt}, 'YYYY-MM-DD')`)
-    .orderBy(sql`to_char(${payments.createdAt}, 'YYYY-MM-DD') desc`);
+    .groupBy(istPaymentDay)
+    .orderBy(asc(istPaymentDay));
 
-  // 5. Bestselling products
+  // 5. Bestselling products (ranked by revenue)
   const bestsellingProducts = await db
     .select({
       productName: orderItems.productName,
@@ -187,7 +201,7 @@ export async function getSalesOverview(filter?: DateFilterOptions) {
       )
     )
     .groupBy(orderItems.productName)
-    .orderBy(desc(sql`sum(${orderItems.quantity})`))
+    .orderBy(desc(sql`sum(${orderItems.subtotalPaise})`))
     .limit(10);
 
   return {
@@ -220,10 +234,13 @@ export async function getSalesOverview(filter?: DateFilterOptions) {
 export async function getSalesTrends(filter?: DateFilterOptions) {
   const { startDate, endDate } = getDateBounds(filter);
 
-  // Daily revenue time series (chronological order for Recharts line/bar)
+  // Daily revenue time series (IST calendar days, chronological order)
+  const istPaymentDay = sql`to_char(${payments.createdAt} AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD')`;
+  const istPaymentWeek = sql`date_trunc('week', ${payments.createdAt} AT TIME ZONE 'Asia/Kolkata')`;
+
   const dailySeries = await db
     .select({
-      date: sql<string>`to_char(${payments.createdAt}, 'YYYY-MM-DD')`,
+      date: sql<string>`${istPaymentDay}`,
       revenuePaise: sql<number>`sum(${payments.amountPaise})::int`,
       orderCount: sql<number>`count(distinct ${payments.orderId})::int`,
     })
@@ -235,19 +252,19 @@ export async function getSalesTrends(filter?: DateFilterOptions) {
         lte(payments.createdAt, endDate)
       )
     )
-    .groupBy(sql`to_char(${payments.createdAt}, 'YYYY-MM-DD')`)
-    .orderBy(asc(sql`to_char(${payments.createdAt}, 'YYYY-MM-DD')`));
+    .groupBy(istPaymentDay)
+    .orderBy(asc(istPaymentDay));
 
   const dailyTrends = dailySeries.map((d) => ({
     ...d,
     aovPaise: d.orderCount > 0 ? Math.round(d.revenuePaise / d.orderCount) : 0,
   }));
 
-  // Weekly breakdown
+  // Weekly breakdown (IST)
   const weeklyTrends = await db
     .select({
-      weekNumber: sql<number>`extract(week from ${payments.createdAt})::int`,
-      weekStart: sql<string>`to_char(date_trunc('week', ${payments.createdAt}), 'YYYY-MM-DD')`,
+      weekNumber: sql<number>`extract(week from ${payments.createdAt} AT TIME ZONE 'Asia/Kolkata')::int`,
+      weekStart: sql<string>`to_char(${istPaymentWeek}, 'YYYY-MM-DD')`,
       revenuePaise: sql<number>`sum(${payments.amountPaise})::int`,
       orderCount: sql<number>`count(distinct ${payments.orderId})::int`,
     })
@@ -260,10 +277,10 @@ export async function getSalesTrends(filter?: DateFilterOptions) {
       )
     )
     .groupBy(
-      sql`extract(week from ${payments.createdAt})`,
-      sql`date_trunc('week', ${payments.createdAt})`
+      sql`extract(week from ${payments.createdAt} AT TIME ZONE 'Asia/Kolkata')`,
+      istPaymentWeek
     )
-    .orderBy(asc(sql`date_trunc('week', ${payments.createdAt})`));
+    .orderBy(asc(istPaymentWeek));
 
   return {
     period: {
@@ -368,10 +385,11 @@ export async function getProductPerformance(filter?: DateFilterOptions) {
 export async function getTimeAnalytics(filter?: DateFilterOptions) {
   const { startDate, endDate } = getDateBounds(filter);
 
-  // Hourly distribution (0 to 23)
+  // Hourly distribution in IST (0 to 23)
+  const istHour = sql`extract(hour from ${orders.createdAt} AT TIME ZONE 'Asia/Kolkata')`;
   const hourlyRows = await db
     .select({
-      hour: sql<number>`extract(hour from ${orders.createdAt})::int`,
+      hour: sql<number>`${istHour}::int`,
       orderCount: sql<number>`count(${orders.id})::int`,
       revenuePaise: sql<number>`coalesce(sum(${orders.totalPaise}), 0)::int`,
     })
@@ -383,14 +401,15 @@ export async function getTimeAnalytics(filter?: DateFilterOptions) {
         lte(orders.createdAt, endDate)
       )
     )
-    .groupBy(sql`extract(hour from ${orders.createdAt})`)
-    .orderBy(asc(sql`extract(hour from ${orders.createdAt})`));
+    .groupBy(istHour)
+    .orderBy(asc(istHour));
 
-  // Day of week analysis (0=Sunday ... 6=Saturday)
+  // Day of week analysis in IST (0=Sunday ... 6=Saturday)
+  const istDow = sql`extract(dow from ${orders.createdAt} AT TIME ZONE 'Asia/Kolkata')`;
   const dayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
   const weekdayRows = await db
     .select({
-      dayIndex: sql<number>`extract(dow from ${orders.createdAt})::int`,
+      dayIndex: sql<number>`${istDow}::int`,
       orderCount: sql<number>`count(${orders.id})::int`,
       revenuePaise: sql<number>`coalesce(sum(${orders.totalPaise}), 0)::int`,
     })
@@ -402,8 +421,8 @@ export async function getTimeAnalytics(filter?: DateFilterOptions) {
         lte(orders.createdAt, endDate)
       )
     )
-    .groupBy(sql`extract(dow from ${orders.createdAt})`)
-    .orderBy(asc(sql`extract(dow from ${orders.createdAt})`));
+    .groupBy(istDow)
+    .orderBy(asc(istDow));
 
   const weekdayPerformance = weekdayRows.map((w) => ({
     dayOfWeek: dayNames[w.dayIndex] || `Day ${w.dayIndex}`,

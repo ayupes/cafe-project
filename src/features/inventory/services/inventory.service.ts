@@ -90,48 +90,35 @@ export async function consumeIngredientsForOrder(
   orderId: string,
   tx: Parameters<Parameters<typeof db.transaction>[0]>[0]
 ) {
-  // 1. Check if stock movements already exist for this order
-  const existingMovements = await tx
-    .select()
-    .from(stockMovements)
-    .where(eq(stockMovements.orderId, orderId));
+  // 1. Pipeline idempotency check & order items fetch in one round-trip
+  const [existingMovements, items] = await Promise.all([
+    tx
+      .select({ movementType: stockMovements.movementType })
+      .from(stockMovements)
+      .where(eq(stockMovements.orderId, orderId)),
+    tx
+      .select()
+      .from(orderItems)
+      .where(eq(orderItems.orderId, orderId)),
+  ]);
 
-  const hasConsumption = existingMovements.some((m) => m.movementType === "consumption");
-  if (hasConsumption) {
-    // Already consumed ingredients for this order. Prevent duplicate deduction.
+  if (existingMovements.some((m) => m.movementType === "consumption")) {
     return { alreadyConsumed: true };
   }
-
-  // 2. Fetch order items
-  const items = await tx
-    .select()
-    .from(orderItems)
-    .where(eq(orderItems.orderId, orderId));
 
   if (items.length === 0) {
     return { alreadyConsumed: false, movementsCount: 0 };
   }
 
-  // 3. Extract unique product IDs
-  const productIds = items
-    .map((item) => item.productId)
-    .filter((id): id is string => id !== null);
+  // 2. Extract unique product IDs and customization option IDs
+  const productIds = Array.from(
+    new Set(items.map((item) => item.productId).filter((id): id is string => id !== null))
+  );
 
   if (productIds.length === 0) {
     return { alreadyConsumed: false, movementsCount: 0 };
   }
 
-  // 4. Fetch all recipes for these products
-  const productRecipes = await tx
-    .select({
-      productId: recipes.productId,
-      ingredientId: recipes.ingredientId,
-      quantityRequired: recipes.quantityRequired,
-    })
-    .from(recipes)
-    .where(inArray(recipes.productId, productIds));
-
-  // Extract all customization option IDs present in the items' snapshot
   const allOptionIds: string[] = [];
   for (const item of items) {
     if (Array.isArray(item.customizations)) {
@@ -143,27 +130,29 @@ export async function consumeIngredientsForOrder(
     }
   }
 
-  // Fetch recipe ingredient deltas for active customization options
-  let customizationDeltas: Array<{
-    customizationOptionId: string;
-    productId: string | null;
-    ingredientId: string;
-    deltaQuantity: number;
-    replacesIngredientId: string | null;
-  }> = [];
-
-  if (allOptionIds.length > 0) {
-    customizationDeltas = await tx
+  // 3. Pipeline recipes & customization ingredient deltas
+  const [productRecipes, customizationDeltas] = await Promise.all([
+    tx
       .select({
-        customizationOptionId: customizationIngredientDeltas.customizationOptionId,
-        productId: customizationIngredientDeltas.productId,
-        ingredientId: customizationIngredientDeltas.ingredientId,
-        deltaQuantity: customizationIngredientDeltas.deltaQuantity,
-        replacesIngredientId: customizationIngredientDeltas.replacesIngredientId,
+        productId: recipes.productId,
+        ingredientId: recipes.ingredientId,
+        quantityRequired: recipes.quantityRequired,
       })
-      .from(customizationIngredientDeltas)
-      .where(inArray(customizationIngredientDeltas.customizationOptionId, allOptionIds));
-  }
+      .from(recipes)
+      .where(inArray(recipes.productId, productIds)),
+    allOptionIds.length > 0
+      ? tx
+          .select({
+            customizationOptionId: customizationIngredientDeltas.customizationOptionId,
+            productId: customizationIngredientDeltas.productId,
+            ingredientId: customizationIngredientDeltas.ingredientId,
+            deltaQuantity: customizationIngredientDeltas.deltaQuantity,
+            replacesIngredientId: customizationIngredientDeltas.replacesIngredientId,
+          })
+          .from(customizationIngredientDeltas)
+          .where(inArray(customizationIngredientDeltas.customizationOptionId, allOptionIds))
+      : Promise.resolve([]),
+  ]);
 
   // 5. Aggregate required ingredients across all items with customization adjustments
   const requiredByIngredient: Record<string, number> = {};
@@ -250,34 +239,35 @@ export async function consumeIngredientsForOrder(
     throw new InsufficientStockError(deficits);
   }
 
-  // 8. Deduct stock and record stock movements atomically
-  let movementsCount = 0;
-  for (const ing of currentIngredients) {
+  // 8. Pipeline ingredient stock updates & batch-insert movement ledger atomically
+  const now = new Date();
+  const movementsToInsert = currentIngredients.map((ing) => {
     const required = requiredByIngredient[ing.id];
     const newStock = ing.currentStock - required;
-
-    // Update stock
-    await tx
-      .update(ingredients)
-      .set({
-        currentStock: newStock,
-        updatedAt: new Date(),
-      })
-      .where(eq(ingredients.id, ing.id));
-
-    // Record movement with idempotency key
-    await tx.insert(stockMovements).values({
+    return {
       ingredientId: ing.id,
-      movementType: "consumption",
+      movementType: "consumption" as const,
       quantity: required,
       resultingStock: newStock,
       orderId,
       idempotencyKey: `prep-${orderId}-${ing.id}`,
       reason: `Preparation consumption for order ${orderId}`,
-    });
+      createdAt: now,
+    };
+  });
 
-    movementsCount++;
-  }
+  await Promise.all([
+    ...movementsToInsert.map((m) =>
+      tx
+        .update(ingredients)
+        .set({
+          currentStock: m.resultingStock,
+          updatedAt: now,
+        })
+        .where(eq(ingredients.id, m.ingredientId))
+    ),
+    tx.insert(stockMovements).values(movementsToInsert),
+  ]);
 
-  return { alreadyConsumed: false, movementsCount };
+  return { alreadyConsumed: false, movementsCount: movementsToInsert.length };
 }

@@ -4,7 +4,6 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Coffee,
-  ChefHat,
   BarChart3,
   Boxes,
   ReceiptText,
@@ -12,34 +11,19 @@ import {
 import { AuthBanner } from "@/components/auth-banner";
 import { KovaProvider, useKovaStore } from "@/features/pos/hooks/use-kova-store";
 
-const NAV_ITEMS = [
+const MANAGEMENT_NAV_ITEMS = [
   {
-    label: "KOVA Serve",
-    subtitle: "Cashier POS",
-    href: "/pos",
-    icon: Coffee,
-  },
-  {
-    label: "KOVA Flow",
-    subtitle: "Kitchen Display",
-    href: "/kitchen",
-    icon: ChefHat,
-  },
-  {
-    label: "KOVA Insight",
-    subtitle: "Manager Analytics",
+    label: "Overview",
     href: "/dashboard",
     icon: BarChart3,
   },
   {
-    label: "Stock & Recipes",
-    subtitle: "Inventory Health",
+    label: "Inventory",
     href: "/inventory",
     icon: Boxes,
   },
   {
     label: "Transactions",
-    subtitle: "Payment Ledger",
     href: "/transactions",
     icon: ReceiptText,
   },
@@ -68,12 +52,16 @@ export default function WorkspaceLayout({
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
-  const isPos = pathname === "/pos" || pathname.startsWith("/pos/");
+  const hideSidebar =
+    pathname === "/pos" ||
+    pathname.startsWith("/pos/") ||
+    pathname === "/kitchen" ||
+    pathname.startsWith("/kitchen/");
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-[#F7F5F0]">
-      {/* Navigation Sidebar (omitted on Point of Sale) */}
-      {!isPos && (
+      {/* Navigation Sidebar (omitted on dedicated Point of Sale & Kitchen workspaces) */}
+      {!hideSidebar && (
         <aside className="w-[240px] shrink-0 border-r border-[#E8E2D9] bg-[#FFFFFF] flex flex-col justify-between select-none">
           <div>
             {/* Brand Header */}
@@ -95,12 +83,10 @@ export default function WorkspaceLayout({
 
             {/* Navigation Links */}
             <nav className="p-3 space-y-1">
-              <div className="px-3 py-2 text-[11px] font-semibold uppercase tracking-wider text-[#716B63]">
-                Workspaces
-              </div>
-              {NAV_ITEMS.map((item) => {
+              {MANAGEMENT_NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
-                const isActive = pathname === item.href;
+                const isActive =
+                  pathname === item.href || pathname.startsWith(`${item.href}/`);
                 return (
                   <Link
                     key={item.href}
@@ -116,30 +102,13 @@ export default function WorkspaceLayout({
                         isActive ? "text-white" : "text-[#716B63] group-hover:text-[#76513B]"
                       }`}
                     />
-                    <div className="flex flex-col text-left leading-tight">
-                      <span className={isActive ? "text-white font-semibold" : "text-[#29241F]"}>
-                        {item.label}
-                      </span>
-                      <span
-                        className={`text-[11px] ${
-                          isActive ? "text-[#E8E2D9]" : "text-[#716B63]"
-                        }`}
-                      >
-                        {item.subtitle}
-                      </span>
-                    </div>
+                    <span className={isActive ? "text-white font-semibold" : "text-[#29241F]"}>
+                      {item.label}
+                    </span>
                   </Link>
                 );
               })}
             </nav>
-          </div>
-
-          {/* Operational Status */}
-          <div className="p-4 border-t border-[#F2EEE9]">
-            <div className="flex items-center gap-2 px-1 text-xs text-[#716B63]">
-              <span className="w-2 h-2 rounded-full bg-[#326B53]" />
-              <span className="font-medium text-[#29241F]">Operations Active</span>
-            </div>
           </div>
         </aside>
       )}

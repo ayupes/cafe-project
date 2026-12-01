@@ -10,7 +10,13 @@ export async function GET(request: NextRequest) {
     await requireAuth(request);
     const searchParams = request.nextUrl.searchParams;
     const statusFilter = searchParams.get("status") || undefined;
-    const orders = await getOrders(statusFilter);
+    const limitParam = searchParams.get("limit");
+    const parsedLimit = limitParam ? parseInt(limitParam, 10) : undefined;
+    const limit =
+      parsedLimit && Number.isFinite(parsedLimit) && parsedLimit > 0
+        ? Math.min(parsedLimit, 500)
+        : undefined;
+    const orders = await getOrders(statusFilter, limit);
     return apiSuccess(orders);
   } catch (err: unknown) {
     if (err instanceof AuthError) {

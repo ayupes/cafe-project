@@ -58,6 +58,8 @@ export interface KovaStoreContextValue {
   setOrderNotes: (s: string) => void;
   isSubmitting: boolean;
   isLiveBackendConnected: boolean;
+  hasLoadedOrders: boolean;
+  provisionalOrderIds: Record<string, boolean>;
   notification: { message: string; type: "success" | "error" | "info" } | null;
   currentUser: { id?: string; email: string; role: string } | null;
   setCurrentUser: (u: { id?: string; email: string; role: string } | null) => void;
@@ -81,9 +83,14 @@ export interface KovaStoreContextValue {
     nextStatus: "pending" | "in_prep" | "ready" | "completed" | "cancelled",
     reason?: string
   ) => Promise<boolean>;
-  restockItem: (ingredientId: string, quantity: number, reason: string) => Promise<boolean>;
+  restockItem: (
+    ingredientId: string,
+    quantity: number,
+    reason: string,
+    idempotencyKey?: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   showNotification: (message: string, type?: "success" | "error" | "info") => void;
-  fetchOrders: () => Promise<void>;
+  fetchOrders: (statusFilter?: string, limit?: number) => Promise<void>;
   fetchInventory: () => Promise<void>;
   fetchProducts: () => Promise<void>;
 }
@@ -101,14 +108,26 @@ export function KovaProvider({ children }: { children: React.ReactNode }) {
   const [orderNotes, setOrderNotes] = useState<string>("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isLiveBackendConnected, setIsLiveBackendConnected] = useState(false);
+  const [hasLoadedOrders, setHasLoadedOrders] = useState(false);
+  const [provisionalOrderIds, setProvisionalOrderIds] = useState<Record<string, boolean>>({});
   const [notification, setNotification] = useState<{ message: string; type: "success" | "error" | "info" } | null>(null);
   const [currentUser, setCurrentUser] = useState<{ id?: string; email: string; role: string } | null>(null);
+
+  const ordersRef = useRef<Order[]>(orders);
+  useEffect(() => {
+    ordersRef.current = orders;
+  }, [orders]);
 
   const isMountedRef = useRef(false);
   const isFetchingProductsRef = useRef(false);
   const productsFetchedRef = useRef(false);
   const isFetchingOrdersRef = useRef(false);
+  const ordersEpochRef = useRef(0);
+  const ordersAbortRef = useRef<AbortController | null>(null);
+  const inFlightOrderIdsRef = useRef<Set<string>>(new Set());
   const isFetchingInventoryRef = useRef(false);
+  const isSubmittingRef = useRef(false);
+  const checkoutAttemptKeyRef = useRef<string | null>(null);
 
   const showNotification = useCallback((message: string, type: "success" | "error" | "info" = "info") => {
     setNotification({ message, type });
@@ -165,22 +184,135 @@ export function KovaProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // Fetch live orders from authoritative backend (guarded against concurrent fetches)
-  const fetchOrders = useCallback(async () => {
-    if (isFetchingOrdersRef.current) return;
+  // Fetch live orders from authoritative backend (aborts superseded requests; epoch-guarded against stale polls)
+  const fetchOrders = useCallback(async (statusFilter?: string, limit?: number) => {
+    ordersAbortRef.current?.abort();
+    const controller = new AbortController();
+    ordersAbortRef.current = controller;
+    const requestEpoch = ++ordersEpochRef.current;
     isFetchingOrdersRef.current = true;
+
     try {
-      const res = await fetch("/api/orders", { credentials: "include" });
+      const params = new URLSearchParams();
+      if (statusFilter) params.set("status", statusFilter);
+      if (limit && limit > 0) params.set("limit", String(limit));
+      const qs = params.toString();
+      const url = qs ? `/api/orders?${qs}` : "/api/orders";
+
+      const res = await fetch(url, {
+        credentials: "include",
+        signal: controller.signal,
+      });
+
+      if (controller.signal.aborted || ordersEpochRef.current !== requestEpoch) {
+        return;
+      }
+
       if (res.ok) {
         const json = await res.json();
+        if (controller.signal.aborted || ordersEpochRef.current !== requestEpoch) {
+          return;
+        }
         if (json.success && Array.isArray(json.data)) {
           setIsLiveBackendConnected(true);
-          setOrders(json.data);
+          setHasLoadedOrders(true);
+          const incoming: Order[] = json.data;
+          const isActiveOnly = statusFilter === "pending,in_prep,ready";
+          const isHistoryOnly = statusFilter === "completed,cancelled";
+
+          setOrders((prev) => {
+            const prevMap = new Map(prev.map((o) => [o.id, o]));
+            const isSameOrder = (a: Order, b: Order) =>
+              a.status === b.status &&
+              a.paymentStatus === b.paymentStatus &&
+              a.updatedAt === b.updatedAt &&
+              a.prepStartedAt === b.prepStartedAt &&
+              a.completedAt === b.completedAt &&
+              a.cancelledAt === b.cancelledAt &&
+              a.notes === b.notes &&
+              a.items.length === b.items.length;
+
+            if (isActiveOnly) {
+              const incomingIds = new Set(incoming.map((o) => o.id));
+              let changed = false;
+
+              const mergedActive = incoming.map((nextOrd) => {
+                const existing = prevMap.get(nextOrd.id);
+                if (existing && inFlightOrderIdsRef.current.has(nextOrd.id)) {
+                  return existing;
+                }
+                if (existing && isSameOrder(existing, nextOrd)) {
+                  return existing;
+                }
+                changed = true;
+                return nextOrd;
+              });
+
+              const preservedTerminal = prev.filter(
+                (o) =>
+                  (o.status === "completed" || o.status === "cancelled") &&
+                  !incomingIds.has(o.id)
+              );
+
+              const prevActiveCount = prev.filter(
+                (o) => o.status !== "completed" && o.status !== "cancelled"
+              ).length;
+              if (prevActiveCount !== mergedActive.length) {
+                changed = true;
+              }
+
+              if (!changed) return prev;
+              return [...mergedActive, ...preservedTerminal];
+            }
+
+            if (isHistoryOnly) {
+              const preservedActive = prev.filter(
+                (o) => o.status === "pending" || o.status === "in_prep" || o.status === "ready"
+              );
+              let changed = false;
+              const mergedTerminal = incoming.map((nextOrd) => {
+                const existing = prevMap.get(nextOrd.id);
+                if (existing && isSameOrder(existing, nextOrd)) {
+                  return existing;
+                }
+                changed = true;
+                return nextOrd;
+              });
+              const prevTerminalCount = prev.length - preservedActive.length;
+              if (prevTerminalCount !== mergedTerminal.length) {
+                changed = true;
+              }
+              if (!changed) return prev;
+              return [...preservedActive, ...mergedTerminal];
+            }
+
+            if (prev.length === 0) return incoming;
+            let anyChanged = incoming.length !== prev.length;
+            const merged = incoming.map((nextOrd, idx) => {
+              const existing = prevMap.get(nextOrd.id);
+              if (existing && inFlightOrderIdsRef.current.has(nextOrd.id)) {
+                return existing;
+              }
+              if (existing && isSameOrder(existing, nextOrd)) {
+                if (prev[idx] !== existing) anyChanged = true;
+                return existing;
+              }
+              anyChanged = true;
+              return nextOrd;
+            });
+            return anyChanged ? merged : prev;
+          });
           return;
         }
       }
-    } catch {} finally {
-      isFetchingOrdersRef.current = false;
+    } catch (err: unknown) {
+      if (err instanceof Error && err.name === "AbortError") {
+        return;
+      }
+    } finally {
+      if (ordersEpochRef.current === requestEpoch) {
+        isFetchingOrdersRef.current = false;
+      }
     }
   }, []);
 
@@ -271,12 +403,14 @@ export function KovaProvider({ children }: { children: React.ReactNode }) {
         ];
       });
 
+      checkoutAttemptKeyRef.current = null;
       showNotification(`Added ${product.name} to order`, "success");
     },
     [showNotification]
   );
 
   const updateCartQuantity = useCallback((index: number, quantity: number) => {
+    checkoutAttemptKeyRef.current = null;
     setCart((prev) => {
       if (quantity <= 0) {
         return prev.filter((_, i) => i !== index);
@@ -293,6 +427,7 @@ export function KovaProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const clearCart = useCallback(() => {
+    checkoutAttemptKeyRef.current = null;
     setCart([]);
   }, []);
 
@@ -301,20 +436,35 @@ export function KovaProvider({ children }: { children: React.ReactNode }) {
   const cartTaxPaise = calculateIncludedGstPaise(cartSubtotalPaise);
   const cartTotalPaise = cartSubtotalPaise;
 
-  // Submit Order to backend (no fake fallback simulation)
+  // Single-request atomic checkout: order + payment committed together with idempotency
   const submitOrder = useCallback(
     async (paymentMethod: "cash" | "card" | "upi" = "upi") => {
+      if (isSubmittingRef.current) {
+        return null;
+      }
       if (cart.length === 0) {
         showNotification("Cart is empty", "error");
         return null;
       }
 
+      isSubmittingRef.current = true;
       setIsSubmitting(true);
-      const orderPayload = {
+
+      if (!checkoutAttemptKeyRef.current) {
+        const suffix =
+          typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+            ? crypto.randomUUID()
+            : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+        checkoutAttemptKeyRef.current = `pos-checkout-${suffix}`;
+      }
+
+      const payload = {
         orderType,
         tableNumber: orderType === "dine_in" ? tableNumber : undefined,
         customerName: customerName.trim() || undefined,
         notes: orderNotes.trim() || undefined,
+        paymentMethod,
+        idempotencyKey: checkoutAttemptKeyRef.current,
         items: cart.map((item) => ({
           productId: item.product.id,
           quantity: item.quantity,
@@ -325,64 +475,103 @@ export function KovaProvider({ children }: { children: React.ReactNode }) {
       };
 
       try {
-        const res = await fetch("/api/orders", {
+        const res = await fetch("/api/pos/checkout", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           credentials: "include",
-          body: JSON.stringify(orderPayload),
+          body: JSON.stringify(payload),
         });
 
         if (res.ok) {
           const json = await res.json();
           if (json.success && json.data) {
             const created = json.data;
-
-            // Immediately record payment for POS completed order
-            try {
-              const payRes = await fetch("/api/payments", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                credentials: "include",
-                body: JSON.stringify({
-                  orderId: created.id,
-                  amountPaise: created.totalPaise,
-                  paymentMethod,
-                  idempotencyKey: `pos-pay-${created.id}-${Date.now()}`,
-                  transactionReference: `${paymentMethod.toUpperCase()}-${Math.floor(100000 + Math.random() * 900000)}`,
-                }),
-              });
-              if (payRes.ok) {
-                created.paymentStatus = "paid";
-              }
-            } catch {
-              // Payment record error logged
-            }
-
+            checkoutAttemptKeyRef.current = null;
             clearCart();
+
+            // Prepend into in-memory orders only if orders were already loaded
+            setOrders((prev) => {
+              if (prev.length === 0 || prev.some((o) => o.id === created.id)) {
+                return prev;
+              }
+              return [created, ...prev];
+            });
+
             showNotification(`Order #${created.orderNumber} placed successfully!`, "success");
-            setIsSubmitting(false);
-            void fetchOrders();
-            void fetchInventory();
             return created;
           }
         }
 
         const errorJson = await res.json().catch(() => null);
-        showNotification(errorJson?.error?.message || "Failed to create order on server", "error");
-        setIsSubmitting(false);
+        showNotification(
+          errorJson?.error?.message || "Checkout failed. Please try again.",
+          "error"
+        );
         return null;
       } catch {
-        showNotification("Network error submitting order to server", "error");
-        setIsSubmitting(false);
+        showNotification("Network error during checkout. Your cart was kept.", "error");
         return null;
+      } finally {
+        isSubmittingRef.current = false;
+        setIsSubmitting(false);
       }
     },
-    [cart, orderType, tableNumber, customerName, orderNotes, clearCart, showNotification, fetchOrders, fetchInventory]
+    [cart, orderType, tableNumber, customerName, orderNotes, clearCart, showNotification]
   );
 
-  // Update order status (KDS flow - authoritative server mutation)
+  // Controlled optimistic order status update with authoritative reconciliation & rollback on failure
   const updateOrderStatus = useCallback(
-    async (orderId: string, nextStatus: "pending" | "in_prep" | "ready" | "completed" | "cancelled", reason?: string) => {
+    async (
+      orderId: string,
+      nextStatus: "pending" | "in_prep" | "ready" | "completed" | "cancelled",
+      reason?: string
+    ) => {
+      if (inFlightOrderIdsRef.current.has(orderId)) {
+        return false;
+      }
+
+      const previousSnapshot = ordersRef.current.find((o) => o.id === orderId);
+      inFlightOrderIdsRef.current.add(orderId);
+      ordersEpochRef.current += 1;
+      ordersAbortRef.current?.abort();
+
+      setProvisionalOrderIds((prev) => ({ ...prev, [orderId]: true }));
+
+      // Apply immediate provisional state so UI responds without waiting for remote DB RTT
+      if (previousSnapshot) {
+        const nowIso = new Date().toISOString();
+        setOrders((prev) =>
+          prev.map((ord) =>
+            ord.id === orderId
+              ? {
+                  ...ord,
+                  status: nextStatus,
+                  prepStartedAt:
+                    nextStatus === "in_prep"
+                      ? ord.prepStartedAt || nowIso
+                      : ord.prepStartedAt,
+                  completedAt:
+                    nextStatus === "completed"
+                      ? ord.completedAt || nowIso
+                      : ord.completedAt,
+                  cancelledAt:
+                    nextStatus === "cancelled"
+                      ? ord.cancelledAt || nowIso
+                      : ord.cancelledAt,
+                  updatedAt: nowIso,
+                }
+              : ord
+          )
+        );
+      }
+
+      const rollback = () => {
+        if (!previousSnapshot) return;
+        setOrders((prev) =>
+          prev.map((ord) => (ord.id === orderId ? previousSnapshot : ord))
+        );
+      };
+
       try {
         const res = await fetch(`/api/orders/${orderId}/status`, {
           method: "PATCH",
@@ -394,55 +583,114 @@ export function KovaProvider({ children }: { children: React.ReactNode }) {
         if (res.ok) {
           const json = await res.json();
           if (json.success) {
+            ordersEpochRef.current += 1;
             setOrders((prev) =>
-              prev.map((ord) => (ord.id === orderId ? { ...ord, status: nextStatus, prepStartedAt: json.data?.prepStartedAt || ord.prepStartedAt } : ord))
+              prev.map((ord) =>
+                ord.id === orderId
+                  ? {
+                      ...ord,
+                      status: nextStatus,
+                      prepStartedAt: json.data?.prepStartedAt ?? ord.prepStartedAt,
+                      completedAt: json.data?.completedAt ?? ord.completedAt,
+                      cancelledAt: json.data?.cancelledAt ?? ord.cancelledAt,
+                      cancellationReason:
+                        json.data?.cancellationReason ?? ord.cancellationReason,
+                      updatedAt: json.data?.updatedAt ?? ord.updatedAt,
+                    }
+                  : ord
+              )
             );
-            showNotification(`Order status updated to ${nextStatus.replace("_", " ").toUpperCase()}`, "success");
-            void fetchOrders();
-            void fetchInventory();
+            const statusToastMap: Record<typeof nextStatus, string> = {
+              pending: "Order returned to queue",
+              in_prep: "Order moved to Preparing",
+              ready: "Order marked Ready",
+              completed: "Order completed",
+              cancelled: "Order cancelled",
+            };
+            showNotification(statusToastMap[nextStatus], "success");
             return true;
           }
         }
 
+        rollback();
         const errorJson = await res.json().catch(() => null);
         if (errorJson?.error?.code === "INSUFFICIENT_STOCK") {
           showNotification(`Stock alert: ${errorJson.error.message}`, "error");
           return false;
         }
-        showNotification(errorJson?.error?.message || `Failed to update status to ${nextStatus}`, "error");
+        if (errorJson?.error?.code === "INVALID_TRANSITION") {
+          showNotification(
+            errorJson.error.message || "Order was updated by another terminal",
+            "error"
+          );
+          void fetchOrders("pending,in_prep,ready");
+          return false;
+        }
+        showNotification(
+          errorJson?.error?.message || `Failed to update status to ${nextStatus}`,
+          "error"
+        );
         return false;
       } catch {
+        rollback();
         showNotification("Network error updating order status", "error");
         return false;
+      } finally {
+        inFlightOrderIdsRef.current.delete(orderId);
+        setProvisionalOrderIds((prev) => {
+          if (!prev[orderId]) return prev;
+          const next = { ...prev };
+          delete next[orderId];
+          return next;
+        });
       }
     },
-    [showNotification, fetchOrders, fetchInventory]
+    [showNotification, fetchOrders]
   );
 
-  // Restock inventory (authoritative server mutation)
+  // Restock inventory (authoritative server mutation; updates affected row in place)
   const restockItem = useCallback(
-    async (ingredientId: string, quantity: number, reason: string) => {
+    async (
+      ingredientId: string,
+      quantity: number,
+      reason: string,
+      idempotencyKey?: string
+    ): Promise<{ ok: boolean; error?: string }> => {
       try {
         const res = await fetch("/api/inventory/restock", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           credentials: "include",
-          body: JSON.stringify({ ingredientId, quantity, reason }),
+          body: JSON.stringify({
+            ingredientId,
+            quantity,
+            reason,
+            ...(idempotencyKey ? { idempotencyKey } : {}),
+          }),
         });
         if (res.ok) {
           const json = await res.json();
           if (json.success) {
-            showNotification(`Restocked successfully`, "success");
-            void fetchInventory();
-            return true;
+            const updated = json.data?.ingredient;
+            if (updated && updated.id) {
+              setIngredients((prev) =>
+                prev.map((item) => (item.id === ingredientId ? updated : item))
+              );
+            } else {
+              void fetchInventory();
+            }
+            showNotification("Inventory restocked", "success");
+            return { ok: true };
           }
         }
         const errorJson = await res.json().catch(() => null);
-        showNotification(errorJson?.error?.message || "Restock failed on server", "error");
-        return false;
+        const errMsg = errorJson?.error?.message || "Restock failed on server";
+        showNotification(errMsg, "error");
+        return { ok: false, error: errMsg };
       } catch {
-        showNotification("Network error processing restock", "error");
-        return false;
+        const errMsg = "Network error processing restock";
+        showNotification(errMsg, "error");
+        return { ok: false, error: errMsg };
       }
     },
     [showNotification, fetchInventory]
@@ -464,6 +712,8 @@ export function KovaProvider({ children }: { children: React.ReactNode }) {
       setOrderNotes,
       isSubmitting,
       isLiveBackendConnected,
+      hasLoadedOrders,
+      provisionalOrderIds,
       notification,
       currentUser,
       setCurrentUser,
@@ -496,6 +746,8 @@ export function KovaProvider({ children }: { children: React.ReactNode }) {
       setOrderNotes,
       isSubmitting,
       isLiveBackendConnected,
+      hasLoadedOrders,
+      provisionalOrderIds,
       notification,
       currentUser,
       addToCart,
